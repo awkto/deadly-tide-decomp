@@ -22,11 +22,61 @@ EM_JS(int, js_l96_open, (const char *path), {
 })
 EM_JS(double, js_l96_size, (int h), { return Module.l96Handles[h].size; })
 EM_JS(void, js_l96_close, (int h), { Module.l96Handles[h] = null; })
+/* Reads go through a block cache with sequential read-ahead: with server-hosted files (data/manifest.json) every
+ * File.slice() is an HTTP Range request, and the game loop waits on it, so per-group reads stalled on network
+ * round trips. Blocks are BLK bytes, fetched as runs in one request; after each read the next AHEAD blocks are
+ * fetched in the background. LRU-capped at CAP bytes. Module.l96Stats counts reads, requests and wait time. */
 EM_ASYNC_JS(int, js_l96_read, (int h, double off, void *buf, double n), {
+    var BLK = 262144, AHEAD = 8, CAP = 96 * 1048576;
+    var f = Module.l96Handles[h];
+    var C = Module.l96Cache = Module.l96Cache || { map: new Map(), inflight: new Map(), bytes: 0, ids: 0 };
+    var st = Module.l96Stats = Module.l96Stats || { reads: 0, requests: 0, bytes: 0, waitMs: 0, maxWaitMs: 0 };
+    if (f.__dtId === undefined) f.__dtId = ++C.ids;
+    var nblk = Math.ceil(f.size / BLK);
+    function key(i) { return f.__dtId + ':' + i; }
+    function fetchRun(i0, i1) {          /* blocks [i0, i1) in one request */
+        var a = i0 * BLK, b = Math.min(i1 * BLK, f.size);
+        st.requests++; st.bytes += b - a;
+        var p = f.slice(a, b).arrayBuffer().then(function (ab) {
+            if (ab.byteLength !== b - a) throw new Error('short read');
+            for (var i = i0; i < i1; i++) {
+                var o = (i - i0) * BLK, blk = new Uint8Array(ab.slice(o, Math.min(o + BLK, ab.byteLength)));
+                C.map.set(key(i), blk); C.bytes += blk.length;
+            }
+            while (C.bytes > CAP && C.map.size) { var k = C.map.keys().next().value; C.bytes -= C.map.get(k).length; C.map.delete(k); }
+        }).finally(function () { for (var i = i0; i < i1; i++) C.inflight.delete(key(i)); });
+        for (var i = i0; i < i1; i++) C.inflight.set(key(i), p);
+        return p;
+    }
+    function ensure(i0, i1) {            /* start fetches for missing blocks; return the promises to wait on */
+        var waits = [], run = -1;
+        for (var i = i0; i <= i1; i++) {
+            var k = key(i), have = i < i1 && (C.map.has(k) || C.inflight.has(k));
+            if (i < i1 && !have) { if (run < 0) run = i; continue; }
+            if (run >= 0) { waits.push(fetchRun(run, i)); run = -1; }
+            if (i < i1 && C.inflight.has(k)) waits.push(C.inflight.get(k));
+        }
+        return waits;
+    }
     try {
-        var ab = await Module.l96Handles[h].slice(off, off + n).arrayBuffer();
-        if (ab.byteLength !== n) return -1;
-        HEAPU8.set(new Uint8Array(ab), buf);
+        st.reads++;
+        if (n <= 0) return 0;
+        if (off + n > f.size) return -1;
+        var first = Math.floor(off / BLK), last = Math.floor((off + n - 1) / BLK);
+        var waits = ensure(first, last + 1);
+        ensure(last + 1, Math.min(last + 1 + AHEAD, nblk)).forEach(function (p) { p.catch(function () {}); });
+        if (waits.length) {
+            var t0 = performance.now();
+            await Promise.all(waits);
+            var dt = performance.now() - t0; st.waitMs += dt; if (dt > st.maxWaitMs) st.maxWaitMs = dt;
+        }
+        for (var i = first, pos = 0; i <= last; i++) {
+            var blk = C.map.get(key(i));
+            if (!blk) { await fetchRun(i, i + 1); blk = C.map.get(key(i)); }   /* evicted meanwhile */
+            C.map.delete(key(i)); C.map.set(key(i), blk);                     /* LRU touch */
+            var s0 = i === first ? off - i * BLK : 0, s1 = Math.min(blk.length, off + n - i * BLK);
+            HEAPU8.set(blk.subarray(s0, s1), buf + pos); pos += s1 - s0;
+        }
         return 0;
     } catch (e) { console.error('l96 read failed', e); return -1; }
 })

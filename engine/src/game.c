@@ -92,7 +92,14 @@ struct Game {
     int       msg_id, msg_dur, msg_on, msg_off, msg_on_cnt, msg_off_cnt, msg_showing;
     int       ammo_frame;
     int       flash, shake;
-    int       shot_new;   /* a shot was fired since the last game_frame_post (game_draw_shot_preview) */
+    int       shot_new;   /* a shot was fired since the last game_frame_post */
+    /* Display-rate tracers (game_draw_tracers): the gun-flash state the tick drew (before Weapon_Fire). */
+    int       pv_valid, pv_hist, pv_idx, pv_aim_x;
+    Shot      pv_shots[N_SHOTS];
+    /* The tick's scene without the gun flash (fx applied alike), and where the flash was drawn. */
+    int       nf_valid;
+    uint32_t  nf_pre[W * H], nf_scene[W * H];
+    uint8_t   nf_mask[W * H];
     int       branch_req;
     int       death_latch, dead, death_timer, latched_prev;
 
@@ -817,6 +824,8 @@ static void act_fire(Game *g, FgBlock *b)
 /* Weapon_Fire 0x416460. */
 static void weapon_fire(Game *g, FgBlock *b)
 {
+    g->pv_valid = 1; g->pv_hist = g->shot_hist; g->pv_idx = g->shot_idx; g->pv_aim_x = g->aim_x;
+    memcpy(g->pv_shots, g->shots, sizeof g->pv_shots);
     act_fire(g, b);
     const SprSet *gun = set_get(g, 3, g->rec[0x59]);
     int n = gun ? gun->count : 0;
@@ -1069,47 +1078,94 @@ static void draw_act(const Game *g, uint32_t *dst)
     }
 }
 
-/* Hud_DrawGunFlash 0x416610 (§5.4). newest: only the shot fired last (stage 0), see game_draw_shot_preview. */
-static void draw_gun_flash_ex(const Game *g, uint32_t *dst, int newest)
+/* One gun-flash shot at stage `st` (Hud_DrawGunFlash's k; fractional between ticks: positions move
+ * along the step table, the frame image is the nearest stage's). Integral st draws exactly as the
+ * original. tx, ty: the shot's target; aim_x: the aim it was fired with (weapons 3-5 origin). */
+static void draw_shot_stage(const Game *g, const SprSet *s, int n, double st, int tx, int ty, int aim_x, uint32_t *dst)
 {
-    if (!g->shot_hist) return;
-    const SprSet *s = set_get(g, 3, g->rec[0x59]);
-    if (!s || s->count <= 0) return;
-    int n = s->count > N_SHOTS ? N_SHOTS : s->count, ox, oy, two, thick;
+    int ox, oy, two, thick;
     switch (g->rec[0x12]) {
     case 3: case 4: case 5:
-        ox = (g->aim_x * 8 - 0x500) / 10 + 0xa0; oy = s->fr[0].h / 2 + 199; two = 0; thick = 1; break;
+        ox = (aim_x * 8 - 0x500) / 10 + 0xa0; oy = s->fr[0].h / 2 + 199; two = 0; thick = 1; break;
     case 2:  ox = 0; oy = 180; two = 1; thick = 1; break;
     default: ox = 0; oy = 180; two = 1; thick = 0; break;
     }
     long sn1 = s->step[n - 1] ? s->step[n - 1] : 1, sn = s->step[n] ? s->step[n] : 1;
-    for (int k = 0; k < (newest ? 1 : n); k++) {
-        if (!(g->shot_hist & (1u << (n - k - 1)))) continue;
-        int slot = g->shot_idx - k;
-        if (slot < 0) slot += n;
-        const FgRecord *fr = &s->fr[k];
-        int tx = g->shots[slot].x, ty = g->shots[slot].y;
-        long a = s->step[k], b = s->step[k + 1];
-        for (int gun = 0; gun < 1 + two; gun++) {
-            int o = gun ? W : ox;
-            long dx = gun ? tx - ox - W : tx - ox, dy = ty - oy;
+    int k = (int)st;
+    double f = st - k;
+    if (k >= n - 1) { k = n - 1; f = 0; }
+    const FgRecord *fr = &s->fr[f >= 0.5 ? k + 1 : k];
+    for (int gun = 0; gun < 1 + two; gun++) {
+        int o = gun ? W : ox;
+        long dx = gun ? tx - ox - W : tx - ox, dy = ty - oy;
+        if (f == 0) {
+            long a = s->step[k], b = s->step[k + 1];
             if (!s->expanded) {
                 draw_frame(g, fr, (int)(a * dx / sn1) - fr->w / 2 + o, (int)(dy * a / sn1) - fr->h / 2 + oy, dst, 1);
             } else {
                 draw_line(dst, (int)(a * dx / sn) + o, oy + (int)(a * dy / sn), (int)(b * dx / sn) + o,
                           oy + (int)(b * dy / sn), frame_colour(g, fr), thick);
             }
+        } else {
+            double fx = (double)dx, fy = (double)dy, n1 = (double)sn1, nn = (double)sn;
+            double a = s->step[k] + (s->step[k + 1] - s->step[k]) * f;
+            if (!s->expanded) {
+                draw_frame(g, fr, (int)(a * fx / n1) - fr->w / 2 + o, (int)(fy * a / n1) - fr->h / 2 + oy, dst, 1);
+            } else {
+                double b = s->step[k + 1] + (s->step[k + 2] - s->step[k + 1]) * f;
+                draw_line(dst, (int)(a * fx / nn) + o, oy + (int)(a * fy / nn), (int)(b * fx / nn) + o,
+                          oy + (int)(b * fy / nn), frame_colour(g, fr), thick);
+            }
         }
     }
 }
 
-static void draw_gun_flash(const Game *g, uint32_t *dst) { draw_gun_flash_ex(g, dst, 0); }
-
-int game_draw_shot_preview(const Game *g, uint32_t *dst)
+static const SprSet *gun_set(const Game *g, int *n)
 {
-    if (!g->loaded || !g->shot_new) return 0;
-    if (dst) draw_gun_flash_ex(g, dst, 1);
-    return 1;
+    const SprSet *s = set_get(g, 3, g->rec[0x59]);
+    *n = s ? (s->count > N_SHOTS ? N_SHOTS : s->count) : 0;
+    return *n > 0 ? s : NULL;
+}
+
+/* Hud_DrawGunFlash 0x416610 (§5.4). */
+static void draw_gun_flash(const Game *g, uint32_t *dst)
+{
+    int n;
+    const SprSet *s = gun_set(g, &n);
+    if (!g->shot_hist || !s) return;
+    for (int k = 0; k < n; k++) {
+        if (!(g->shot_hist & (1u << (n - k - 1)))) continue;
+        int slot = g->shot_idx - k;
+        if (slot < 0) slot += n;
+        draw_shot_stage(g, s, n, k, g->shots[slot].x, g->shots[slot].y, g->aim_x, dst);
+    }
+}
+
+int game_tracers_active(const Game *g)
+{
+    return g->loaded && g->nf_valid && (g->pv_hist || g->shot_hist);
+}
+
+const uint32_t *game_scene_noflash(const Game *g) { return g->nf_valid ? g->nf_scene : NULL; }
+
+void game_draw_tracers(const Game *g, uint32_t *dst, double t)
+{
+    int n;
+    const SprSet *s = gun_set(g, &n);
+    if (!s || !g->loaded) return;
+    if (!g->pv_valid) { draw_gun_flash(g, dst); return; }   /* no Weapon_Fire this tick: nothing advances */
+    if (t < 0) t = 0;
+    if (t > 1) t = 1;
+    /* The shots the tick drew, each moving on toward its next stage (the last one stays at the target
+     * until the next tick drops it), then a shot fired this tick, shown at once at stage 0. */
+    for (int k = 0; k < n; k++) {
+        if (!(g->pv_hist & (1u << (n - k - 1)))) continue;
+        int slot = g->pv_idx - k;
+        if (slot < 0) slot += n;
+        draw_shot_stage(g, s, n, k + t, g->pv_shots[slot].x, g->pv_shots[slot].y, g->pv_aim_x, dst);
+    }
+    if (g->shot_new && (g->shot_hist & (1u << (n - 1))))
+        draw_shot_stage(g, s, n, 0, g->shots[g->shot_idx].x, g->shots[g->shot_idx].y, g->aim_x, dst);
 }
 
 /* Clip a screen segment to the frame (Liang-Barsky) and draw it. */
@@ -1282,11 +1338,19 @@ static void hud_draw(Game *g, FgBlock *b, int fire_allowed, uint32_t *dst)
     int on_target = 0;
     if (dst) {
         draw_act(g, dst);
+        int track = g->lay_scene != NULL && g->shot_hist;
+        if (track) memcpy(g->nf_pre, dst, sizeof g->nf_pre);
         draw_gun_flash(g, dst);
+        if (track) for (int q = 0; q < W * H; q++) g->nf_mask[q] = dst[q] != g->nf_pre[q];
         draw_streaks(g, dst);
         for (int i = 0; b && i < b->count; i++)     /* Obj_DrawStatic: kind 8 */
             if (b->rec[i].kind == OBJ_OVERLAY) sprite_draw(g->spr, &b->rec[i], dst, W, H);
         split_layers(g, dst);    /* everything from here on is UI */
+        if (g->lay_scene) {
+            memcpy(g->nf_scene, g->lay_scene, sizeof g->nf_scene);
+            if (track) for (int q = 0; q < W * H; q++) if (g->nf_mask[q]) g->nf_scene[q] = g->nf_pre[q];
+            g->nf_valid = 1;
+        }
     }
     uint32_t *ov = dst ? g->lay_ovl : NULL;
     int choice = rd16(g->rec + 0x5c);
@@ -1355,12 +1419,13 @@ static void present_fx(Game *g, uint32_t *dst, uint32_t *scene)
 {
     int level = g->flash;
     if (g->flash > 0) g->flash--;
-    if (level > 0) { fx_tint(dst, level); if (scene) fx_tint(scene, level); }
+    uint32_t *nf = scene && g->nf_valid ? g->nf_scene : NULL;
+    if (level > 0) { fx_tint(dst, level); if (scene) fx_tint(scene, level); if (nf) fx_tint(nf, level); }
     if (g->shake) {
         int s = g->shake;
         int dx = (rnd() * s / 0x7fff - s / 2) & ~3, dy = rnd() * s / 0x7fff - s / 2;
         g->shake--;
-        if (dx || dy) { fx_shift(dst, dx, dy); if (scene) fx_shift(scene, dx, dy); }
+        if (dx || dy) { fx_shift(dst, dx, dy); if (scene) fx_shift(scene, dx, dy); if (nf) fx_shift(nf, dx, dy); }
     }
 }
 
@@ -1376,6 +1441,8 @@ int game_frame_post(Game *g, FgBlock *b, const uint8_t *hdr, uint32_t *frame, in
 {
     if (!g->loaded || !g->have_seg) return 0;
     g->shot_new = 0;
+    g->pv_valid = 0;
+    g->nf_valid = 0;
     g->lay_scene = lay ? lay->scene : NULL; g->lay_ovl = lay ? lay->ovl : NULL;
     g->lay_split = 0;
     uint32_t flags = hdr ? rd32(hdr + 0x20) : 0;
@@ -1403,6 +1470,7 @@ int game_frame_post(Game *g, FgBlock *b, const uint8_t *hdr, uint32_t *frame, in
         split_layers(g, dst);   /* no HUD this tick: all scene, empty UI */
         layered = 1;
     }
+    if (layered && !g->nf_valid) { memcpy(g->nf_scene, g->lay_scene, sizeof g->nf_scene); g->nf_valid = 1; }
     if (dst) present_fx(g, dst, layered ? g->lay_scene : NULL);
     /* Player_Update 0x410740. */
     if (g->type == SEG_RAIL && (flags & 1) && g->rec[0x44]) {

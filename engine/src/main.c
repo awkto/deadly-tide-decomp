@@ -208,7 +208,8 @@ typedef struct {
     Smooth *sm;                /* smooth pack reader (g_smooth), NULL when off */
     int sm_n, sm_j;            /* in-betweens ready after the shown tick, the one on screen (0 = the tick) */
     int sm_kind;               /* chain_between_kind of the shown tick (NONE when nothing to draw) */
-    double sm_ph;              /* free-look: phase of the last redraw (0..1 of a tick) */
+    double sm_ph;              /* phase of the last moving redraw (0..1 of a tick) */
+    int sm_tracers;            /* the gun's tracers move until the next tick (game_draw_tracers) */
     uint64_t sm_shown_ms;      /* wall time the shown tick reached the screen */
     uint64_t last_present_ms, start_ms;
 } Player;
@@ -268,7 +269,6 @@ static void draw_pause(const Player *p)
  * 15 Hz tick. */
 static unsigned g_presents;   /* plat_present_layers calls (dt_presents() on the web) */
 static unsigned g_between;    /* in-between scenes presented (--smooth) */
-static unsigned g_previews;   /* presents that showed a shot's gun flash early (game_draw_shot_preview) */
 static void present_game(Player *p, int fresh, const uint32_t *scene)
 {
     static uint32_t ov[CHAIN_W * CHAIN_H];
@@ -287,18 +287,27 @@ static void present_game(Player *p, int fresh, const uint32_t *scene)
         game_draw_crosshair_at(p->game, ov, x, y);
     }
     const uint32_t *sc = scene ? scene : fresh ? chain_scene(p->c) : NULL;
-    if (sc && p->game && g_live_aim && game_draw_shot_preview(p->game, NULL)) {
-        /* the shot the last tick fired: its gun flash now, not a tick later */
-        static uint32_t pv[CHAIN_W * CHAIN_H];
-        if (sc != pv) memcpy(pv, sc, sizeof pv);
-        game_draw_shot_preview(p->game, pv);
-        sc = pv;
-        g_previews++;
-    }
     plat_present_layers(sc, ov, CHAIN_W, CHAIN_H);
     p->have_scene = 1;
     p->last_present_ms = plat_time_ms();
     g_presents++;
+}
+
+/* The scene to show a fraction t (0..1) of a tick after the shown one (--smooth): the in-between
+ * (kind VIDEO: background bg at fraction tb), else the tick's scene, with the gun flash's tracers drawn
+ * at t (game_draw_tracers). NULL: show the tick's scene as it is. */
+static const uint32_t *scene_at(Player *p, double tb, const uint32_t *bg, double t)
+{
+    static uint32_t buf[CHAIN_W * CHAIN_H];
+    int tracers = p->game && game_tracers_active(p->game);
+    int between = p->sm_kind != CHAIN_BETWEEN_NONE && (tb > 0 || p->sm_kind == CHAIN_BETWEEN_FREELOOK) &&
+                  chain_draw_between(p->c, tb, bg, buf);
+    if (!between) {
+        if (!tracers) return NULL;
+        memcpy(buf, game_scene_noflash(p->game), sizeof buf);
+    }
+    if (tracers) game_draw_tracers(p->game, buf, t);
+    return buf;
 }
 
 static void set_paused(Player *p, int on)
@@ -412,9 +421,10 @@ static int play_tick(Player *p)
         if (chain_fill(c, AHEAD, sink_audio, &p->sink) != 0) { p->rc = 1; break; }
     }
     if (shown) {
-        present_game(p, 1, NULL); g_presented++;
-        p->sm_shown_ms = plat_time_ms();
         p->sm_n = 0; p->sm_j = 0; p->sm_ph = 0; p->sm_kind = CHAIN_BETWEEN_NONE;
+        p->sm_tracers = g_smooth && p->pace && p->game && game_tracers_active(p->game);
+        present_game(p, 1, p->sm_tracers ? scene_at(p, 0, NULL, 0) : NULL); g_presented++;
+        p->sm_shown_ms = plat_time_ms();
         if (p->sm && p->pace) {   /* after the present: decoding the in-betweens must not delay the tick */
             p->sm_kind = chain_between_kind(c);
             if (p->sm_kind == CHAIN_BETWEEN_VIDEO) {
@@ -429,24 +439,25 @@ static int play_tick(Player *p)
         /* display rate: the crosshair moves; with --smooth the scene moves on too, timed from when the
          * tick reached the screen (wall clock: the audio clock advances in device-buffer steps, tens of ms
          * in a browser, too coarse to place them). Video: the pack's in-betweens, each one as soon as it
-         * is due. Free-look: the camera turns at display rate (a redraw every present). Crosshair-only
-         * redraws keep the old rate limit. */
-        static uint32_t between[CHAIN_W * CHAIN_H];
+         * is due. Free-look camera and the gun's tracers: a redraw every present. Crosshair-only redraws
+         * keep the old rate limit. */
         double ph = (double)(plat_time_ms() - p->sm_shown_ms) * L96_VIDEO_FPS / 1000.0;
         if (ph < 0) ph = 0;
         if (ph > 1) ph = 1;
         int gate = plat_time_ms() - p->last_present_ms >= (plat_vsync() ? 2u : 15u);
+        int j = 0;
         if (p->sm_kind == CHAIN_BETWEEN_VIDEO) {
-            int j = (int)(ph * (p->sm_n + 1));
+            j = (int)(ph * (p->sm_n + 1));
             if (j > p->sm_n) j = p->sm_n;
-            if (j > p->sm_j && chain_draw_between(c, (double)j / (p->sm_n + 1), smooth_frame(p->sm, j), between)) {
-                p->sm_j = j; g_between++;
-                present_game(p, 1, between);
-            } else if (gate) present_game(p, 0, NULL);
-        } else if (p->sm_kind == CHAIN_BETWEEN_FREELOOK && ph > p->sm_ph && gate) {
+        }
+        int moving = p->sm_kind == CHAIN_BETWEEN_FREELOOK || p->sm_tracers;
+        if (j > p->sm_j || (moving && ph > p->sm_ph && gate)) {
+            double tb = p->sm_kind == CHAIN_BETWEEN_VIDEO ? (double)j / (p->sm_n + 1) : ph;
+            const uint32_t *sc = scene_at(p, tb, j > 0 ? smooth_frame(p->sm, j) : NULL, ph);
+            if (j > p->sm_j) p->sm_j = j;
             p->sm_ph = ph;
-            if (chain_draw_between(c, ph, NULL, between)) { g_between++; present_game(p, 1, between); }
-            else present_game(p, 0, NULL);
+            if (sc) g_between++;
+            present_game(p, 1, sc);
         } else if (gate) present_game(p, 0, NULL);
     }
     return p->rc != 0;

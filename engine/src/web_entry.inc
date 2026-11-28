@@ -125,7 +125,7 @@ void dt_set_smooth(int on) { g_smooth = on != 0; smooth_set_decoder(web_webp_dec
 
 /* Smooth counters (smooth_stat): 0 ticks, 1 smoothed, 2 hash mismatches, 3 none, 4 errors. */
 EMSCRIPTEN_KEEPALIVE
-unsigned dt_smooth_stat(int i) { return i == 6 ? g_between : i == 7 ? g_previews : smooth_stat(i); }   /* 6: in-betweens shown, 7: early gun flashes */
+unsigned dt_smooth_stat(int i) { return i == 6 ? g_between : smooth_stat(i); }   /* 6: in-between scenes shown */
 
 EMSCRIPTEN_KEEPALIVE
 unsigned dt_frames(void) { return g_presented; }

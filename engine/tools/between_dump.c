@@ -2,13 +2,16 @@
  * its in-betweens as PPM. Video ticks use the tick's own bare frame as the background (no smooth
  * pack needed): the background stands still and only the sprites move.
  *
- *   between_dump DATADIR LEVEL FROM_SEG TICKS OUTDIR [SUB] [LOOK_SCRIPT]
+ *   between_dump DATADIR LEVEL FROM_SEG TICKS OUTDIR [SUB] [LOOK_SCRIPT|-] [spray]
+ * spray: combat on, fire held at the centre (god mode): the gun's tracers move too (game_draw_tracers).
  * writes OUTDIR/TTTTT_J.ppm (J = 0 the tick, 1..SUB the in-betweens) and prints one line per tick. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "chain.h"
+#include "game.h"
+#include "input.h"
 
 static void ppm(const char *path, const uint32_t *px)
 {
@@ -29,9 +32,17 @@ int main(int argc, char **argv)
     ChainOpts o;
     memset(&o, 0, sizeof o);
     o.data_dir = argv[1]; o.level = argv[2]; o.from_seg = atoi(argv[3]); o.one_level = 1; o.seed = 1; o.auto_look = 1;
+    Game *g = NULL;
+    if (argc > 8 && !strcmp(argv[8], "spray")) {
+        GameOpts go;
+        memset(&go, 0, sizeof go);
+        go.god = 1; go.input = input_spray;
+        g = game_new(&go);
+        o.game = g;
+    }
     Chain *c = chain_open(&o);
     if (!c) return 1;
-    if (argc > 7 && chain_set_look_script(c, argv[7]) != 0) { fprintf(stderr, "bad look script\n"); return 2; }
+    if (argc > 7 && strcmp(argv[7], "-") && chain_set_look_script(c, argv[7]) != 0) { fprintf(stderr, "bad look script\n"); return 2; }
     static uint32_t out[CHAIN_W * CHAIN_H], bg[CHAIN_W * CHAIN_H];
     char path[4096];
     int nb[3] = { 0, 0, 0 };
@@ -47,8 +58,14 @@ int main(int argc, char **argv)
         ChainVideoTick vt;
         chain_video_tick(c, &vt);
         if (vt.valid) memcpy(bg, vt.video, sizeof bg);
-        for (int j = 1; j <= sub && kind; j++) {
-            if (!chain_draw_between(c, (double)j / (sub + 1), vt.valid ? bg : NULL, out)) break;
+        int tracers = g && game_tracers_active(g);
+        for (int j = 1; j <= sub && (kind || tracers); j++) {
+            double ft = (double)j / (sub + 1);
+            if (!kind || !chain_draw_between(c, ft, vt.valid ? bg : NULL, out)) {
+                if (!tracers) break;
+                memcpy(out, game_scene_noflash(g), sizeof out);
+            }
+            if (tracers) game_draw_tracers(g, out, ft);
             snprintf(path, sizeof path, "%s/%05d_%d.ppm", argv[5], t, j);
             ppm(path, out);
         }
@@ -56,5 +73,6 @@ int main(int argc, char **argv)
     }
     fprintf(stderr, "ticks with a picture: %d none, %d video, %d free-look\n", nb[0], nb[1], nb[2]);
     chain_close(c);
+    game_free(g);
     return 0;
 }

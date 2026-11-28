@@ -1,5 +1,6 @@
 /* platform.c - SDL3 backend for platform.h. */
 #include "platform.h"
+#include "vg.h"
 #include "upscale.h"
 
 #include <SDL3/SDL.h>
@@ -226,6 +227,60 @@ void plat_present(const uint32_t *xrgb, int w, int h)
 void plat_set_filter(int filter) { g_filter = filter < 0 ? 0 : filter > PLAT_FILTER_SMOOTH ? PLAT_FILTER_SMOOTH : filter; }
 int  plat_vsync(void) { return g_vsync; }
 
+/* ---- sharp HUD (vg.h geometry) ---- */
+static const VgVert   *g_hv;
+static const int      *g_hix;
+static int             g_hnv, g_hni;
+static SDL_Texture    *g_atex;
+static unsigned        g_atex_gen;
+static SDL_Vertex     *g_sv;
+static int             g_sv_cap;
+
+void plat_set_hud(const void *verts, int nv, const int *ix, int ni, const uint8_t *atlas, unsigned atlas_gen)
+{
+    g_hv = verts; g_hnv = nv; g_hix = ix; g_hni = ni;
+    if (!g_ren || !atlas || (g_atex && atlas_gen == g_atex_gen)) return;
+    if (!g_atex) {
+        g_atex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, VG_ATLAS_W, VG_ATLAS_H);
+        if (!g_atex) { fprintf(stderr, "hud atlas: %s\n", SDL_GetError()); return; }
+        SDL_SetTextureBlendMode(g_atex, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(g_atex, SDL_SCALEMODE_LINEAR);
+    }
+    uint32_t *px = SDL_malloc((size_t)VG_ATLAS_W * VG_ATLAS_H * sizeof *px);
+    if (!px) return;
+    for (int i = 0; i < VG_ATLAS_W * VG_ATLAS_H; i++) px[i] = (uint32_t)atlas[i] << 24 | 0xFFFFFFu;
+    SDL_UpdateTexture(g_atex, NULL, px, VG_ATLAS_W * (int)sizeof *px);
+    SDL_free(px);
+    g_atex_gen = atlas_gen;
+}
+
+float plat_hud_scale(void)
+{
+    SDL_FRect r;
+    if (!g_ren || g_lw <= 0 || !SDL_GetRenderLogicalPresentationRect(g_ren, &r) || r.w <= 0) return 1.0f;
+    return r.w / (float)g_lw;
+}
+
+static void draw_hud(void)
+{
+    if (!g_hnv || !g_hni || !g_atex) return;
+    if (g_hnv > g_sv_cap) {
+        SDL_Vertex *p = SDL_realloc(g_sv, (size_t)g_hnv * sizeof *p);
+        if (!p) return;
+        g_sv = p; g_sv_cap = g_hnv;
+    }
+    for (int i = 0; i < g_hnv; i++) {
+        const VgVert *v = &g_hv[i];
+        g_sv[i].position.x = v->x; g_sv[i].position.y = v->y;
+        g_sv[i].color.r = (float)(v->argb >> 16 & 255) / 255.0f;
+        g_sv[i].color.g = (float)(v->argb >> 8 & 255) / 255.0f;
+        g_sv[i].color.b = (float)(v->argb & 255) / 255.0f;
+        g_sv[i].color.a = (float)(v->argb >> 24) / 255.0f;
+        g_sv[i].tex_coord.x = v->u; g_sv[i].tex_coord.y = v->v;
+    }
+    if (!SDL_RenderGeometry(g_ren, g_atex, g_sv, g_hnv, g_hix, g_hni)) fprintf(stderr, "hud: %s\n", SDL_GetError());
+}
+
 void plat_present_layers(const uint32_t *scene, const uint32_t *ovl, int w, int h)
 {
     int sw = g_filter == PLAT_FILTER_SMOOTH ? w * 2 : w, sh = g_filter == PLAT_FILTER_SMOOTH ? h * 2 : h;
@@ -266,6 +321,7 @@ void plat_present_layers(const uint32_t *scene, const uint32_t *ovl, int w, int 
     SDL_RenderClear(g_ren);
     SDL_RenderTexture(g_ren, g_stex, NULL, NULL);
     SDL_RenderTexture(g_ren, g_otex, NULL, NULL);
+    draw_hud();
     SDL_RenderPresent(g_ren);
 }
 
@@ -332,7 +388,9 @@ int plat_quit_requested(void)
             g_keys |= PLAT_KEY_PAUSE;
         if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_F4 && !ev.key.repeat) g_keys |= PLAT_KEY_F4;
         if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_F12 && !ev.key.repeat) g_keys |= PLAT_KEY_F12;
-        if (ev.type == SDL_EVENT_KEY_DOWN && (ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) && !ev.key.repeat)
+        if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_F6 && !ev.key.repeat) g_keys |= PLAT_KEY_F6;
+        if (ev.type == SDL_EVENT_KEY_DOWN && (ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) && !ev.key.repeat &&
+            !(ev.key.mod & SDL_KMOD_ALT))   /* Alt+Enter is fullscreen */
             g_keys |= PLAT_KEY_SKIP;
         if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) g_keys |= PLAT_KEY_PAUSE;
     }

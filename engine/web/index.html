@@ -40,6 +40,11 @@
    <option value="1">Linear</option>
    <option value="0">Nearest (pixels)</option>
  </select></label>
+ <label>HUD: <select id="hud">
+   <option value="1" selected>Classic HD</option>
+   <option value="2">Alt (instrument gauges)</option>
+   <option value="0">Original 1996 (pixel)</option>
+ </select></label>
  <label id="smoothbox" style="display:none" title="Experimental: precomputed in-between frames (STEM.S60 smooth packs) play the 15 fps video at 60 fps"><input type="checkbox" id="smooth" checked> Smooth video (60 fps, experimental)</label><br><br>
  <label>File: <select id="file"></select></label>
  <label>Segment: <select id="seg"></select></label>
@@ -48,7 +53,7 @@
 <div id="bar"><span id="status">Playing</span> &nbsp; <button id="skip" title="Skip the cinematic (Enter)" hidden>Skip &#9197;</button> <button id="fs" title="Fullscreen (or press F11 in the browser)">Fullscreen</button> <small>(F11 also works; hold Esc to leave)</small></div>
 <div id="err"></div>
 <div id="stage"><canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas></div>
-<div id="help">Mouse: aim and fire &middot; Space: ACT &middot; Enter: skip cinematic &middot; Esc: original skip / hub &middot; F2: hub &middot; Q: quit &middot; gamepad supported</div>
+<div id="help">Mouse: aim and fire &middot; Space: ACT &middot; Enter: skip cinematic &middot; F6: HUD look &middot; Esc: original skip / hub &middot; F2: hub &middot; Q: quit &middot; gamepad supported</div>
 <div id="log"></div>
 <script>
 const $ = id => document.getElementById(id);
@@ -114,8 +119,9 @@ setInterval(() => { const b = $('skip'); const on = !!(window.Module && Module._
 const PREF = 'dt_web_prefs';
 let prefs = {};
 try { prefs = JSON.parse(localStorage.getItem(PREF) || '{}'); } catch (e) {}
-function savePrefs() { try { localStorage.setItem(PREF, JSON.stringify({ mode: $('mode').value, difficulty: $('difficulty').value, smooth: $('smooth').checked })); } catch (e) {} }
+function savePrefs() { try { localStorage.setItem(PREF, JSON.stringify({ mode: $('mode').value, difficulty: $('difficulty').value, smooth: $('smooth').checked, hud: $('hud').value })); } catch (e) {} }
 if (prefs.smooth === false) $('smooth').checked = false;
+if (prefs.hud !== undefined && $('hud').querySelector('option[value="' + prefs.hud + '"]')) $('hud').value = prefs.hud;
 if (prefs.mode !== undefined && $('mode').querySelector('option[value="' + prefs.mode + '"]')) $('mode').value = prefs.mode;
 if (prefs.difficulty !== undefined && $('difficulty').querySelector('option[value="' + prefs.difficulty + '"]')) $('difficulty').value = prefs.difficulty;
 
@@ -212,6 +218,8 @@ $('file').onchange = refreshSegs;
 $('mode').onchange = () => { syncMode(); savePrefs(); };
 $('difficulty').onchange = savePrefs;
 $('smooth').onchange = savePrefs;
+$('hud').onchange = savePrefs;
+Module.onHudChange = m => { $('hud').value = String(m); savePrefs(); };   // F6 in the game
 syncMode();
 const dropZone = document.body;
 dropZone.ondragover = e => { e.preventDefault(); dropZone.classList.add('over'); };
@@ -241,6 +249,7 @@ $('play').onclick = () => {   // user gesture: lets the browser start audio
   savePrefs();
   const fail = (what, rc) => { setPlaying(false); log(what + ' failed: ' + rc); };
   Module.ccall('dt_set_filter', null, ['number'], [+$('filter').value]);
+  Module.ccall('dt_set_hud', null, ['number'], [+$('hud').value]);
   Module.ccall('dt_set_smooth', null, ['number'], [$('smoothbox').style.display === 'none' ? 0 : +$('smooth').checked]);
   if (mode === 3) {
     setPlaying(true, 'Launcher');
@@ -258,7 +267,7 @@ $('play').onclick = () => {   // user gesture: lets the browser start audio
 window.addEventListener('keydown', e => {
   if (!playing) return;
   if (Module.textInput) return;   // launcher text entry (ADD): letters, space, Backspace, Enter must reach SDL
-  if (e.key === 'F5' || e.key === 'F2' || e.key === ' ' || e.key === 'Spacebar') e.preventDefault();
+  if (e.key === 'F5' || e.key === 'F2' || e.key === 'F6' || e.key === ' ' || e.key === 'Spacebar') e.preventDefault();
 }, { capture: true });
 fit();
 </script>

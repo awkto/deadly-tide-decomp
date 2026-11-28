@@ -41,7 +41,9 @@ build/native/deadlytide --data /path/to/game --level LEVEL00 # mission select gl
 ```
 With the original `DT.EXE` in the data folder (or its `cd1/`), the game opens with the original
 launcher screen (pilots, controls, difficulty, volume), drawn from your own `DT.EXE`; `--no-menu` skips it.
-Mouse aims and fires, Space fires the ACT secondary weapon, Esc skips, F2 = hub, F5 = restart level,
+Mouse aims and fires, Space fires the ACT secondary weapon, Enter skips a cinematic (pad Y; the web page
+also shows a Skip button), Esc keeps the original's per-scene skip (which can return to the hub), F2 = hub,
+F5 = restart level, F6 = HUD look (Classic HD, Alt, original pixel art; saved per pilot, `--hud`),
 Pause or F3 pauses (also automatic when the window loses focus; any key or click resumes), F1 = help overlay
 while paused, F4 = mute / unmute, F12 = screenshot (`dumpNNNN.bmp` in the user data folder, next to the save INI),
 F11 or Alt+Enter toggles borderless fullscreen (`--fullscreen` starts in it). A gamepad works too (hot-plug,
@@ -51,7 +53,8 @@ in the launcher the stick moves the cursor and A clicks, D-pad up/down selects.
 Q quits. Options: `--difficulty 0|1|2`, `--pilot NAME`, `--scale N`, `--filter nearest|linear|smooth`; `--help` lists everything.
 
 The picture is two layers: the scene (video, enemies, explosions, tracers) and the HUD/crosshair overlay,
-which is always drawn crisp on top and redrawn at the display rate, so the crosshair follows the mouse
+which is drawn on top and redrawn at the display rate (the Classic HD and Alt HUDs are vector shapes and
+text drawn at the window's own resolution, with the SIL OFL fonts Chakra Petch and IBM Plex Mono), so the crosshair follows the mouse
 smoothly even though the 320x200 video runs at 15 fps. `--filter` picks how the scene is scaled:
 `nearest` (hard pixels), `linear` (bilinear), or `smooth` (the default: a Catmull-Rom 2x upscale, then
 bilinear to the window size). Started from the launcher, GRAPHIC QUALITY I / II / III selects nearest /

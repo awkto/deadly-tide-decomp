@@ -44,6 +44,7 @@ void save_load(SaveData *s, const char *path, const char *pilot)
     s->difficulty = 1;
     s->quality = 2;
     s->volume = 128;
+    s->hud = 1;
     FILE *fp = path && *path ? fopen(path, "r") : NULL;
     if (!fp) return;
     char line[256];
@@ -64,6 +65,7 @@ void save_load(SaveData *s, const char *path, const char *pilot)
         else if (!strcmp(line, "UseJoystick"))     s->use_joystick = clampi(v, 0, 1, 0);
         else if (!strcmp(line, "FlipControl"))     s->flip = clampi(v, 0, 1, 0);
         else if (!strcmp(line, "Volume"))          s->volume = clampi(v, 0, 255, 128);
+        else if (!strcmp(line, "Hud"))             s->hud = clampi(v, 0, 2, 1);
     }
     fclose(fp);
 }
@@ -128,9 +130,9 @@ int save_store(const SaveData *s)
     char add[512];
     snprintf(add, sizeof add,
              "[pilot %s]\nHighestLevel=%d\nSavePoint=%d\nACTNum=%d\nDifficultyLevel=%d\n"
-             "GraphicQuality=%d\nUseJoystick=%d\nFlipControl=%d\nVolume=%d\n",
+             "GraphicQuality=%d\nUseJoystick=%d\nFlipControl=%d\nVolume=%d\nHud=%d\n",
              s->pilot, hl, s->save_point, s->act_num, s->difficulty, s->quality, s->use_joystick, s->flip,
-             s->volume);
+             s->volume, s->hud);
     return rewrite(s->path, s->pilot, NULL, add);
 }
 

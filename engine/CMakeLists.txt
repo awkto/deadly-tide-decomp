@@ -38,7 +38,17 @@ if(NOT DT_PLATFORM_SRC)
 endif()
 
 # Portable core: container reader + codec. No SDL, no threads.
-add_library(dtcore STATIC src/l96.c src/cinepak.c src/scene.c src/sprites.c src/chain.c src/game.c src/bot.c src/freelook.c src/save.c src/peres.c src/menu.c src/upscale.c src/smooth.c)
+# HUD fonts (third_party/fonts, SIL OFL 1.1) embedded as C arrays.
+set(DT_FONTS_C ${CMAKE_CURRENT_BINARY_DIR}/fonts_data.c)
+set(DT_FONT_FILES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/ChakraPetch-Bold.ttf
+                  ${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/IBMPlexMono-Medium.ttf)
+add_custom_command(OUTPUT ${DT_FONTS_C}
+  COMMAND ${CMAKE_COMMAND} -DOUT=${DT_FONTS_C} -DDISPLAY=${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/ChakraPetch-Bold.ttf
+          -DMONO=${CMAKE_CURRENT_SOURCE_DIR}/third_party/fonts/IBMPlexMono-Medium.ttf -P ${CMAKE_CURRENT_SOURCE_DIR}/embed_fonts.cmake
+  DEPENDS ${DT_FONT_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/embed_fonts.cmake VERBATIM)
+
+add_library(dtcore STATIC src/l96.c src/cinepak.c src/scene.c src/sprites.c src/chain.c src/game.c src/bot.c src/freelook.c src/save.c src/peres.c src/menu.c src/upscale.c src/smooth.c
+            src/vg.c src/hud.c ${DT_FONTS_C})
 target_include_directories(dtcore PUBLIC src)
 if(NOT MSVC)
   target_link_libraries(dtcore PUBLIC m)
@@ -117,7 +127,7 @@ if(EMSCRIPTEN)
   set_target_properties(deadlytide PROPERTIES SUFFIX ".js")
   target_link_options(deadlytide PRIVATE
     -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=64MB -sMAXIMUM_MEMORY=2GB
-    "-sEXPORTED_FUNCTIONS=_main,_dt_start,_dt_segment_count,_dt_launcher,_dt_frames,_dt_presents,_dt_set_filter,_dt_set_smooth,_dt_smooth_stat,_dt_skip,_dt_can_skip,_malloc,_free"
+    "-sEXPORTED_FUNCTIONS=_main,_dt_start,_dt_segment_count,_dt_launcher,_dt_frames,_dt_presents,_dt_set_filter,_dt_set_smooth,_dt_smooth_stat,_dt_skip,_dt_can_skip,_dt_set_hud,_malloc,_free"
     "-sEXPORTED_RUNTIME_METHODS=FS,HEAPU8,HEAPU32,ccall,cwrap,UTF8ToString,stringToUTF8,lengthBytesUTF8"
     -sFORCE_FILESYSTEM=1 -sENVIRONMENT=web -sASYNCIFY=1 -sASYNCIFY_STACK_SIZE=65536 -sSTACK_SIZE=1MB -O2)
   add_custom_command(TARGET deadlytide POST_BUILD

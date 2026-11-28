@@ -93,6 +93,7 @@ struct Game {
     int       ammo_frame;
     int       flash, shake;
     int       shot_new;   /* a shot was fired since the last game_frame_post */
+    HudState  hud;        /* GameOpts.hud != PIXEL: what Hud_Draw would have drawn (game_hud) */
     /* Display-rate effects (game_draw_effects). The state the tick drew, before Weapon_Fire advanced it:
      * gun flash and ACT (pv_*), enemy shots (pvs_*: the ring before draw_streaks stepped it, the rail view
      * and an estimate of the next frame's view). */
@@ -1403,23 +1404,30 @@ static void draw_gauges0(Game *g, uint32_t *dst)
     else if (hp > 50) colour = 0xfa;
     else if (hp > 20) colour = 0xfb;
     else { colour = 0xf9; hud_message(g, 3, 60, 5, 5); }
+    int pix = g->o.hud == GAME_HUD_PIXEL;
+    HudState *hs = &g->hud;
+    hs->gauges = 1; hs->hull = hp < 0 ? 0 : hp > 100 ? 100 : hp;
+    hs->hull_rgb = g->spr->pal32[colour] & 0xFFFFFFu; hs->heat_rgb = g->spr->pal32[0xf9] & 0xFFFFFFu;
+    hs->heat_off_rgb = g->spr->pal32[4] & 0xFFFFFFu; hs->bracket_rgb = g->spr->pal32[0xfb] & 0xFFFFFFu;
+    hs->act = g->act_ammo; hs->act_max = g->act_start > g->act_ammo ? g->act_start : g->act_ammo;
     if (g->rec[0x12] == 0) {
         int h = g->heat, n = h < 0 ? h / -12 : 10 - h / 24;
-        if (h >= 1 || (g->frame_no & 4)) {
+        hs->heat_bar = 1; hs->heat_n = n; hs->locked = h < 1; hs->heat_shown = h >= 1 || (g->frame_no & 4);
+        if (pix && (h >= 1 || (g->frame_no & 4))) {
             draw_bar(g, dst, n, 0xf9, 8, 12);
             draw_bar(g, dst, 10 - n, 4, 8, n * 8 + 12);
         }
     }
-    draw_bar(g, dst, hp / 5, colour, W - 17, 12);
+    if (pix) draw_bar(g, dst, hp / 5, colour, W - 17, 12);
     const SprSet *s = set_get(g, 1, g->rec[0x44] - 1);
     if (!s || s->count == 0) return;
-    draw_frame(g, &s->fr[0], 0, 0, dst, 0);
+    if (pix) draw_frame(g, &s->fr[0], 0, 0, dst, 0);
     if (s->count < 2) return;
-    if (g->ammo_frame && g->ammo_frame < s->count) draw_frame(g, &s->fr[g->ammo_frame], 0, 0, dst, 0);
+    if (pix && g->ammo_frame && g->ammo_frame < s->count) draw_frame(g, &s->fr[g->ammo_frame], 0, 0, dst, 0);
     if (!g->msg_id || !g->msg_dur) return;
     if (!g->msg_on_cnt && !g->msg_off_cnt) { g->msg_on_cnt = g->msg_on; g->msg_off_cnt = g->msg_off; g->msg_showing = 1; }
     if (g->msg_showing && g->msg_on_cnt > 0) {
-        if (g->msg_id < s->count) draw_frame(g, &s->fr[g->msg_id], 0, 0, dst, 0);
+        if (g->msg_id < s->count) { if (pix) draw_frame(g, &s->fr[g->msg_id], 0, 0, dst, 0); hs->msg = g->msg_id; }
         if (--g->msg_on_cnt == 0) { g->msg_on_cnt = g->msg_on; g->msg_off_cnt = g->msg_off; g->msg_showing = 0; }
     } else if (!g->msg_showing && g->msg_off_cnt > 0 && --g->msg_off_cnt == 0) {
         g->msg_off_cnt = g->msg_off; g->msg_on_cnt = g->msg_on; g->msg_showing = 1;
@@ -1433,6 +1441,8 @@ static void draw_gauges1(Game *g, uint32_t *dst)
     const SprSet *s = set_get(g, 1, g->rec[0x44] - 1);
     if (!s || s->count == 0) return;
     int hp = g->health / 100;
+    g->hud.gauges = 2; g->hud.hull = hp < 0 ? 0 : hp > 100 ? 100 : hp;
+    if (g->o.hud != GAME_HUD_PIXEL) return;
     draw_frame(g, &s->fr[0], 0, 0, dst, 0);
     if (s->count < 2) return;
     int a = hp < 30 ? 0xc : 0xb, b = hp < 30 ? 0xe : 0xd, off = (100 - hp) * 0x78 / 100;
@@ -1474,9 +1484,17 @@ static void hud_draw(Game *g, FgBlock *b, int fire_allowed, uint32_t *dst)
             const FgRecord *r = &b->rec[i];
             if (rec_skipped(g, r) || !targetable(g, r, 0) || !bbox_nonzero(r)) continue;
             const uint8_t *c = cls_of(g, r->actor);
-            if (dst && (c[1] & 0x40)) draw_bracket(g, ov, r, c);
-            if (r->bbox[0] <= g->xhair_x && g->xhair_x <= r->bbox[2] && r->bbox[1] <= g->xhair_y && g->xhair_y <= r->bbox[3])
-                on_target = 1;
+            int in = r->bbox[0] <= g->xhair_x && g->xhair_x <= r->bbox[2] && r->bbox[1] <= g->xhair_y && g->xhair_y <= r->bbox[3];
+            if (dst && (c[1] & 0x40)) {
+                if (g->o.hud == GAME_HUD_PIXEL) draw_bracket(g, ov, r, c);
+                else if (g->hud.n_br < HUD_MAX_BRACKETS) {
+                    int x0, y0, x1, y1;
+                    grown_box(r, c, &x0, &y0, &x1, &y1);
+                    int k = g->hud.n_br++;
+                    g->hud.br[k].x0 = x0; g->hud.br[k].y0 = y0; g->hud.br[k].x1 = x1; g->hud.br[k].y1 = y1; g->hud.br[k].on = in;
+                }
+            }
+            if (in) on_target = 1;
         }
     }
     if (g->o.verbose > 2) fprintf(stderr, "hp %s:%d %ld %d\n", g->stem, g->seg, g->frame_no, g->health);
@@ -1499,7 +1517,11 @@ static void hud_draw(Game *g, FgBlock *b, int fire_allowed, uint32_t *dst)
         else if (g->msg_id == 5) hud_message(g, 0, 0, 0, 0);
     }
     if (!dst) return;
-    if (style && fire_allowed) draw_crosshair(g, g->xb, on_target, style);
+    g->hud.choice = choice && g->scene_frame >= choice && g->rec[0x5b];
+    if (style && fire_allowed) {
+        if (g->o.hud == GAME_HUD_PIXEL) draw_crosshair(g, g->xb, on_target, style);
+        else { g->hud.xhair = style; g->hud.on_target = on_target; }
+    }
     if (g->rec[0x44]) { if (g->rec[0x58] == 1) draw_gauges1(g, g->bb); else draw_gauges0(g, g->bb); }
     /* The composite keeps the original draw order: brackets, crosshair, gauges. */
     over(dst, ov); over(dst, g->xb); over(dst, g->bb);
@@ -1557,6 +1579,7 @@ static void sfx_player_death(Game *g)
 int game_frame_post(Game *g, FgBlock *b, const uint8_t *hdr, uint32_t *frame, int drawn, const GameLayers *lay)
 {
     if (!g->loaded || !g->have_seg) return 0;
+    if (drawn && frame) memset(&g->hud, 0, sizeof g->hud);   /* a new picture: the HUD is what this tick draws */
     g->shot_new = 0;
     g->pv_valid = 0;
     g->pvs_valid = 0;
@@ -1627,6 +1650,8 @@ void game_set_look(Game *g, const LookInfo *li) { g->look = *li; }
 const LookInfo *game_look(const Game *g) { return &g->look; }
 
 void game_checkpoint(Game *g) { if (g->loaded) reset_for_scene(g); }
+const HudState *game_hud(const Game *g) { return &g->hud; }
+void game_set_hud(Game *g, int mode) { g->o.hud = mode; memset(&g->hud, 0, sizeof g->hud); }
 int  game_act_ammo(const Game *g) { return g->act_ammo; }
 void game_set_act_ammo(Game *g, int n) { g->act_ammo = n; g->ammo_frame = n + 5 < 6 ? 0 : n + 5; }
 

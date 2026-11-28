@@ -128,6 +128,9 @@ EMSCRIPTEN_KEEPALIVE
 unsigned dt_smooth_stat(int i) { return i == 6 ? g_between : smooth_stat(i); }   /* 6: in-between scenes shown */
 
 EMSCRIPTEN_KEEPALIVE
+void dt_set_hud(int mode) { g_hud = mode >= GAME_HUD_PIXEL && mode <= GAME_HUD_ALT ? mode : -1; }
+
+EMSCRIPTEN_KEEPALIVE
 void dt_skip(void) { g_skip_req = 1; }   /* the page's Skip button: as Enter */
 
 EMSCRIPTEN_KEEPALIVE

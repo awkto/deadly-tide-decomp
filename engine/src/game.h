@@ -31,6 +31,7 @@ typedef struct {
     InputFn input;  void *input_ud;
     SfxFn   sfx;    void *sfx_ud;
     int     verbose;         /* log deaths, kill branches, lockouts to stderr */
+    int     hud;             /* GAME_HUD_*: who draws the HUD (the game's pixel art, or the presenter from HudState) */
 } GameOpts;
 
 typedef struct {
@@ -64,6 +65,32 @@ typedef struct {
     int goal_inside;         /* the view is inside the goal window */
     int turning;             /* a pick / auto turn drives the camera: input is ignored */
 } LookInfo;
+
+/* HUD look. PIXEL: the original sprite HUD drawn into the 320x200 layers. CLASSIC / ALT: the game draws no
+ * gauges, brackets or crosshair (all HUD logic still runs) and publishes HudState; the presenter draws
+ * the HUD sharp at the window's resolution (hud.h). */
+enum { GAME_HUD_PIXEL, GAME_HUD_CLASSIC, GAME_HUD_ALT };
+
+#define HUD_MAX_BRACKETS 32
+/* What Hud_Draw showed on the last tick with a picture (all coordinates top-down 320x200). */
+typedef struct {
+    int gauges;              /* 0 none, 1 Hud_DrawGauges0, 2 Hud_DrawGauges1 (LEVEL08) */
+    int hull;                /* 0..100 */
+    int heat_bar;            /* weapon 0: the heat bar exists */
+    int heat_n;              /* lit pips 0..10 */
+    int heat_shown;          /* the bar is drawn this tick (it blinks while heat < 1) */
+    int locked;              /* heat < 1: lockout / no shot */
+    int act, act_max;        /* ACT charges */
+    int msg;                 /* message shown this tick (blink applied): 1 LASER OVERHEAT, 2 gun ready, 3 low health, 5 LEVEL11 text; 0 none */
+    int xhair;               /* crosshair style, 0 = none this tick */
+    int on_target;           /* the crosshair is on a target (or, in a choice window, on a window) */
+    int choice;              /* a free-look choice window is open */
+    int n_br;
+    struct { int x0, y0, x1, y1, on; } br[HUD_MAX_BRACKETS];   /* target brackets; on = the crosshair is inside */
+    uint32_t hull_rgb, heat_rgb, heat_off_rgb, bracket_rgb;    /* the original's palette colours (0xRRGGBB) */
+} HudState;
+const HudState *game_hud(const Game *g);
+void game_set_hud(Game *g, int mode);   /* switch GameOpts.hud while playing (from the next tick) */
 
 Game *game_new(const GameOpts *o);
 void  game_free(Game *g);

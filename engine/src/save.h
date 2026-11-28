@@ -28,6 +28,7 @@ typedef struct {
     int  use_joystick;        /* UseJoystick 0/1 (default 0) */
     int  flip;                /* FlipControl 0/1 (default 0) */
     int  volume;              /* Volume 0..255 (default 128) */
+    int  hud;                 /* Hud 0 original pixel, 1 Classic HD (default), 2 Alt; not in the original */
 } SaveData;
 
 /* Load `pilot` from `path` (missing file / section / key -> defaults). path may be NULL. */

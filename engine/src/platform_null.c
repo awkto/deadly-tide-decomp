@@ -31,6 +31,12 @@ void plat_shutdown(void) {}
 void plat_present(const uint32_t *xrgb, int w, int h) { (void)xrgb; (void)w; (void)h; }
 void plat_set_filter(int filter) { (void)filter; }
 int  plat_vsync(void) { return 0; }
+void plat_set_hud(const void *verts, int nv, const int *ix, int ni, const uint8_t *atlas, unsigned atlas_gen)
+{
+    (void)verts; (void)nv; (void)ix; (void)ni; (void)atlas; (void)atlas_gen;
+}
+float plat_hud_scale(void) { return 1.0f; }
+
 void plat_present_layers(const uint32_t *scene, const uint32_t *ovl, int w, int h)
 {
     (void)scene; (void)ovl; (void)w; (void)h;

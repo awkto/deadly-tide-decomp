@@ -25,6 +25,12 @@ int  plat_vsync(void);
  * since the last call) with `ovl` (w*h ARGB8888, alpha 0 = transparent, always nearest) on top, both
  * letterboxed identically. Cheap enough to call at the display rate. */
 void plat_present_layers(const uint32_t *scene, const uint32_t *ovl, int w, int h);
+/* Sharp HUD geometry (vg.h) for the next plat_present_layers: triangles in frame coordinates, drawn over
+ * the overlay at the window's resolution; atlas = vg_atlas() (re-uploaded when its generation changes).
+ * The pointers must stay valid until that present. nv == 0: none. */
+void plat_set_hud(const void *verts, int nv, const int *ix, int ni, const uint8_t *atlas, unsigned atlas_gen);
+/* Output pixels per frame pixel of the picture on screen (1 before the first present). */
+float plat_hud_scale(void);
 
 /* Process window events; returns nonzero when the user asked to quit (close, Q). */
 int  plat_quit_requested(void);
@@ -72,6 +78,7 @@ int  plat_virtual_audio(int on);
 #define PLAT_KEY_PAUSE 8u   /* Pause or F3, or the window lost focus */
 #define PLAT_KEY_F4 16u
 #define PLAT_KEY_F12 32u
+#define PLAT_KEY_F6 128u    /* cycle the HUD look */
 #define PLAT_KEY_SKIP 64u   /* Enter or pad Y: skip the cinematic (chain_skip_scene) */
 uint32_t plat_take_keys(void);
 /* Ctrl currently held (the hub's "restart the level" pick modifier). */

@@ -19,6 +19,8 @@
 
 #include "chain.h"
 #include "smooth.h"
+#include "hud.h"
+#include "vg.h"
 #include "game.h"
 #include "input.h"
 #include "l96.h"
@@ -39,6 +41,11 @@ static CombatOpts g_cx = { 0, 0, 0, 0, 0, 0, 1, 0, 0 };
  * FlipControl. */
 static int g_use_joy = -1, g_flip;
 static int g_live_aim;        /* the human aim (input_mouse) drives the game: the crosshair may follow it live */
+static int g_hud = -1;        /* --hud / dt_set_hud: GAME_HUD_*, -1 = default (Classic HD windowed, pixel headless) */
+static int g_hud_on;          /* the HUD mode of the running game */
+static SaveData *g_hud_save;  /* the pilot whose Hud setting applies (F6 stores it) */
+static const char *g_toast;   /* a short notice drawn by the HUD (F6), until g_toast_ms */
+static uint64_t g_toast_ms;
 static int g_skip_req;        /* the web page's Skip button (dt_skip) */
 static int g_can_skip;        /* a cinematic is on screen (chain_can_skip), for the page's Skip button */
 static int g_smooth;          /* --smooth / dt_set_smooth: show smooth-pack in-betweens (smooth.h) */
@@ -101,6 +108,8 @@ static Game *combat_new(int windowed)
     go.difficulty = difficulty_index(g_cx.difficulty);
     go.god = g_cx.god;
     go.verbose = g_cx.verbose;
+    go.hud = g_hud >= 0 ? g_hud : !windowed ? GAME_HUD_PIXEL : g_hud_save ? g_hud_save->hud : GAME_HUD_CLASSIC;
+    g_hud_on = go.hud;
     g_live_aim = 0;
     if (g_cx.idle) go.input = input_idle;
     else if (g_cx.spray) go.input = input_spray;
@@ -260,12 +269,13 @@ static void draw_pause(const Player *p)
     } else {
         static const char *const L[] = {
             "MOUSE / STICK  AIM", "LEFT CLICK / A  FIRE", "SPACE / B / X  ACT WEAPON",
-            "ESC / START  SKIP", "F2 / BACK  HUB", "F5  RESTART LEVEL", "PAUSE / F3  PAUSE",
+            "ENTER / Y  SKIP CINEMATIC", "F6  HUD LOOK", "ESC / START  ORIGINAL SKIP", "F2 / BACK  HUB", "F5  RESTART LEVEL", "PAUSE / F3  PAUSE",
             "F4  MUTE", "F11 / ALT+ENTER  FULLSCREEN", "F12  SCREENSHOT", "Q  QUIT" };
-        overlay_line(ov, 12, "CONTROLS", 0xFFFFFFFFu, 2);
-        for (int i = 0; i < (int)(sizeof L / sizeof *L); i++) overlay_line(ov, 38 + i * 12, L[i], 0xFFE0E0E0u, 1);
+        overlay_line(ov, 8, "CONTROLS", 0xFFFFFFFFu, 2);
+        for (int i = 0; i < (int)(sizeof L / sizeof *L); i++) overlay_line(ov, 30 + i * 12, L[i], 0xFFE0E0E0u, 1);
         overlay_line(ov, 184, "ANY KEY RESUMES", 0xFFC0C0C0u, 1);
     }
+    plat_set_hud(NULL, 0, NULL, 0, NULL, 0);
     plat_present_layers(fb, ov, CHAIN_W, CHAIN_H);
 }
 
@@ -278,6 +288,7 @@ static void present_game(Player *p, int fresh, const uint32_t *scene)
 {
     static uint32_t ov[CHAIN_W * CHAIN_H];
     memcpy(ov, chain_overlay(p->c), sizeof ov);
+    int hx = 0, hy = 0;
     if (p->game) {
         GameState gs;
         game_fill_state(p->game, &gs);
@@ -290,8 +301,23 @@ static void present_game(Player *p, int fresh, const uint32_t *scene)
             x = in.x; y = in.y;
         }
         game_draw_crosshair_at(p->game, ov, x, y);
+        hx = x; hy = y;
     }
     const uint32_t *sc = scene ? scene : fresh ? chain_scene(p->c) : NULL;
+    /* the sharp HUD (Classic HD / Alt) and the skip hint, at the window's resolution */
+    static Vg vg;
+    vg_begin(&vg, plat_hud_scale());
+    HudView hv;
+    memset(&hv, 0, sizeof hv);
+    hv.mode = g_hud_on;
+    hv.hs = p->game && g_hud_on != GAME_HUD_PIXEL ? game_hud(p->game) : NULL;
+    hv.aim_x = (float)hx; hv.aim_y = (float)hy;
+    hv.skip_hint = g_can_skip && !g_cx.demo;
+    hv.toast = g_toast && plat_time_ms() < g_toast_ms ? g_toast : NULL;
+    hud_draw(&vg, &hv);
+    unsigned gen;
+    const uint8_t *atlas = vg_atlas(&gen);
+    plat_set_hud(vg.v, vg.nv, vg.ix, vg.ni, atlas, gen);
     plat_present_layers(sc, ov, CHAIN_W, CHAIN_H);
     p->have_scene = 1;
     p->last_present_ms = plat_time_ms();
@@ -330,6 +356,7 @@ static int play_init(Player *p, const ChainOpts *co, int scale, long max_frames,
 {
     memset(p, 0, sizeof *p);
     ChainOpts o = *co;
+    g_hud_save = co->save;
     p->game = o.game = combat_new(1);
     p->c = chain_open(&o);
     if (p->c && g_look_script && chain_set_look_script(p->c, g_look_script) != 0) {
@@ -377,6 +404,21 @@ static int play_tick(Player *p)
     uint32_t pk = plat_take_keys();
     if (pk & PLAT_KEY_F4) toggle_mute();
     if (pk & PLAT_KEY_F12) screenshot(chain_frame(c));
+    if ((pk & PLAT_KEY_F6) && p->game) {   /* cycle the HUD: Classic HD -> Alt -> original pixel art */
+        int m = g_hud_on == GAME_HUD_CLASSIC ? GAME_HUD_ALT : g_hud_on == GAME_HUD_ALT ? GAME_HUD_PIXEL : GAME_HUD_CLASSIC;
+        g_hud_on = m;
+        game_set_hud(p->game, m);
+        if (g_hud >= 0) g_hud = m;
+        if (g_hud_save) { g_hud_save->hud = m; save_store(g_hud_save); }
+        g_toast = m == GAME_HUD_CLASSIC ? "HUD  CLASSIC HD" : m == GAME_HUD_ALT ? "HUD  ALT" : "HUD  ORIGINAL";
+        g_toast_ms = plat_time_ms() + 1500;
+        fprintf(stderr, "hud: %s\n", hud_mode_name(m));
+#ifdef __EMSCRIPTEN__
+        char js[80];
+        snprintf(js, sizeof js, "if (Module.onHudChange) Module.onHudChange(%d)", m);
+        emscripten_run_script(js);
+#endif
+    }
     if (p->paused) {
         if (pk & PLAT_KEY_F1) { p->help = 1; draw_pause(p); plat_any_input(); }
         else if (plat_any_input() && !(pk & (PLAT_KEY_F4 | PLAT_KEY_F12))) set_paused(p, 0);
@@ -813,6 +855,8 @@ static void usage(void)
         "                     the folder is the remembered one, else the exe's folder, else the current dir\n"
         "  --scale S          window scale (default 3)\n"
         "  --count N          stop after N ticks (1/15 s each)\n"
+        "  --hud H            HUD look: classic (sharp, the original layout; default), alt (instrument\n"
+        "                     gauges), original (the 1996 pixel HUD; default headless)\n"
         "  --smooth           draw frames between the 15 Hz ticks: the free-look camera turns and sprites\n"
         "                     move at display rate; video uses a smooth pack (STEM.S60 next to the .L96\n"
         "                     files, tools/smooth/) if the build can decode it (browser build only for now)\n"
@@ -883,6 +927,10 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--count") && more) count = atol(argv[++i]);
         else if (!strcmp(a, "--dump-frames") && more) dump = argv[++i];
         else if (!strcmp(a, "--smooth")) g_smooth = 1;
+        else if (!strcmp(a, "--hud") && more) {
+            g_hud = hud_mode_from_name(argv[++i]);
+            if (g_hud < 0) { usage(); return 2; }
+        }
         else if (!strcmp(a, "--every") && more) every = atoi(argv[++i]);
         else if (!strcmp(a, "--seed") && more) seed = strtoul(argv[++i], NULL, 0);
         else if (!strcmp(a, "--menu")) menu_flag = 1;

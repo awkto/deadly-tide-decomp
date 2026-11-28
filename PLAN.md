@@ -18,7 +18,7 @@ Tracking: gitlab.dnsif.ca `github/deadly-tide-decomp` issues #1–#7.
 1. Real-user play testing (mouse feel, difficulty, audio sync on real speakers: a test rig measured ~0.9 s audio lag, likely its virtual sound device).
 2. ~~First release~~ — v0.1.0 released 2026-11-08; browser build live at https://awkto.github.io/deadly-tide-decomp/ (GitHub Pages, deployed on every push to main).
 3. UI polish pass (launcher/web page look), possibly with Claude Design.
-5. Smooth video (experimental, tools/smooth/): RIFE in-betweens for 60 fps video. Prototype packs for LEVEL00, INTRO, INTROB, LEVEL01 on tide.box (browser only). Next if it plays well: packs for the remaining levels, native WebP decode, smoothing sprite motion between ticks.
+5. Smooth video (experimental, tools/smooth/): RIFE in-betweens for 60 fps video. Packs for every file (23, 2.9 GB) on tide.box (browser only); built in ~20 min on a DO RTX 4000 GPU droplet. Next if it plays well: native WebP decode, smoothing sprite motion between ticks.
 4. ~~16-bit tint blend, START button animation~~ — both already done (sprites.c `draw_rle`, GAMEPLAY_DATA §8; LAUNCHER §7b).
 
 ## What the game actually is

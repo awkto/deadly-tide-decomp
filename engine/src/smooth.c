@@ -126,7 +126,7 @@ static SegTab *seg_tab(Smooth *s, int seg)
 }
 
 int smooth_prepare(Smooth *s, const char *stem, int valid, int seg, int group, int vf, int next_same,
-                   const uint32_t *video, const uint32_t *scene)
+                   const uint32_t *video)
 {
     s->n_ready = 0;
     if (!g_dec || !s) return 0;
@@ -154,9 +154,7 @@ int smooth_prepare(Smooth *s, const char *stem, int valid, int seg, int group, i
         uint32_t n = rd32(b + p); p += 4;
         if (n > size - p || g_dec(b + p, n, s->tmp) != 0) { g_stat[4]++; return 0; }
         p += n;
-        uint32_t *o = s->frames[j];
-        for (int q = 0; q < W * H; q++)
-            o[q] = ((scene[q] ^ video[q]) & 0xFFFFFFu) ? scene[q] : ((s->tmp[q] & 0xFFFFFFu) | (video[q] & 0xFF000000u));
+        memcpy(s->frames[j], s->tmp, sizeof(uint32_t) * W * H);
     }
     s->n_ready = (int)s->sub;
     g_stat[1]++;

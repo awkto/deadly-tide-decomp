@@ -46,12 +46,12 @@ int  smooth_available(void);
 Smooth *smooth_new(const char *data_dir);
 void    smooth_free(Smooth *s);
 
-/* After a tick that showed a picture: prepare the in-betweens that follow it. `scene` is that tick's scene
- * layer; every pixel where it differs from the bare video (sprites, explosions) is kept as it is, the rest
- * comes from the in-between picture. Returns the number of in-betweens ready (0 = none: no pack for the
+/* After a tick that showed a picture: prepare the in-betweens of the bare video that follow it (sprites
+ * go on top with chain_draw_between). `video` is that tick's decoded frame (checked against the pack's
+ * hash). Returns the number of in-betweens ready (0 = none: no pack for the
  * level, no entry, a hash mismatch, a cut, or the next tick leaves the segment). */
 int smooth_prepare(Smooth *s, const char *stem, int valid, int seg, int group, int vf, int next_same,
-                   const uint32_t *video, const uint32_t *scene);
+                   const uint32_t *video);
 const uint32_t *smooth_frame(const Smooth *s, int j);   /* j = 1..n: in-between j of n+1 steps */
 
 /* Counters: 0 ticks asked, 1 smoothed, 2 hash mismatches, 3 no entry / cut / last frame, 4 errors,

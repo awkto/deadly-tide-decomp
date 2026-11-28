@@ -1,0 +1,60 @@
+/* between_dump - check chain_draw_between: play a level headless (no combat) and write each tick and
+ * its in-betweens as PPM. Video ticks use the tick's own bare frame as the background (no smooth
+ * pack needed): the background stands still and only the sprites move.
+ *
+ *   between_dump DATADIR LEVEL FROM_SEG TICKS OUTDIR [SUB] [LOOK_SCRIPT]
+ * writes OUTDIR/TTTTT_J.ppm (J = 0 the tick, 1..SUB the in-betweens) and prints one line per tick. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "chain.h"
+
+static void ppm(const char *path, const uint32_t *px)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) { perror(path); exit(1); }
+    fprintf(f, "P6\n%d %d\n255\n", CHAIN_W, CHAIN_H);
+    for (int i = 0; i < CHAIN_W * CHAIN_H; i++) {
+        unsigned char b[3] = { (unsigned char)(px[i] >> 16), (unsigned char)(px[i] >> 8), (unsigned char)px[i] };
+        fwrite(b, 1, 3, f);
+    }
+    fclose(f);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 6) { fprintf(stderr, "usage: between_dump DATADIR LEVEL FROM_SEG TICKS OUTDIR [SUB] [LOOK_SCRIPT]\n"); return 2; }
+    int ticks = atoi(argv[4]), sub = argc > 6 ? atoi(argv[6]) : 3;
+    ChainOpts o;
+    memset(&o, 0, sizeof o);
+    o.data_dir = argv[1]; o.level = argv[2]; o.from_seg = atoi(argv[3]); o.one_level = 1; o.seed = 1; o.auto_look = 1;
+    Chain *c = chain_open(&o);
+    if (!c) return 1;
+    if (argc > 7 && chain_set_look_script(c, argv[7]) != 0) { fprintf(stderr, "bad look script\n"); return 2; }
+    static uint32_t out[CHAIN_W * CHAIN_H], bg[CHAIN_W * CHAIN_H];
+    char path[4096];
+    int nb[3] = { 0, 0, 0 };
+    for (int t = 0; t < ticks; t++) {
+        int img = 0, r = chain_step(c, &img, NULL, NULL);
+        if (r <= 0) break;
+        if (chain_fill(c, 4, NULL, NULL) != 0) break;
+        if (!img) continue;
+        int kind = chain_between_kind(c);
+        nb[kind]++;
+        snprintf(path, sizeof path, "%s/%05d_0.ppm", argv[5], t);
+        ppm(path, chain_scene(c));
+        ChainVideoTick vt;
+        chain_video_tick(c, &vt);
+        if (vt.valid) memcpy(bg, vt.video, sizeof bg);
+        for (int j = 1; j <= sub && kind; j++) {
+            if (!chain_draw_between(c, (double)j / (sub + 1), vt.valid ? bg : NULL, out)) break;
+            snprintf(path, sizeof path, "%s/%05d_%d.ppm", argv[5], t, j);
+            ppm(path, out);
+        }
+        printf("%d %s:%d kind %d\n", t, chain_level(c), chain_segment(c), kind);
+    }
+    fprintf(stderr, "ticks with a picture: %d none, %d video, %d free-look\n", nb[0], nb[1], nb[2]);
+    chain_close(c);
+    return 0;
+}

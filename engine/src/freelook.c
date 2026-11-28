@@ -683,7 +683,7 @@ typedef struct { int row0, rows; size_t off; } SaveRun;
 
 void fl_frame(Freelook *fl, const SpriteCtx *spr, const FgBlock *b, uint32_t *dst, int draw)
 {
-    if (b) {
+    if (b && draw != 2) {
         /* Pass 1, mask 1: permanent paint. Hub lock (0x412e40): in LEVEL00 a kind-1 record with
          * actor id > 1 and > 2*HighestLevel-1 ends the pass. */
         for (int i = 0; i < b->count; i++) {

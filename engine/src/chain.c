@@ -2,6 +2,7 @@
 #include "chain.h"
 
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -55,6 +56,17 @@ struct Chain {
     uint32_t ovl[CHAIN_W * CHAIN_H];     /* UI, alpha 255 where drawn */
     uint32_t video[CHAIN_W * CHAIN_H];   /* the decoded video frame alone (before sprites), for smooth.h */
     ChainVideoTick vt;                   /* what the last chain_step showed, for smooth.h */
+    /* Display-rate in-betweens of the last tick (chain_draw_between). */
+    uint32_t bare[CHAIN_W * CHAIN_H];    /* the tick's picture before the combat layer drew into it */
+    int      bt_kind;                    /* CHAIN_BETWEEN_* */
+    int      bt_hud;                     /* video tick without combat: kind 8 was drawn */
+    FgBlock  bt_cur;                     /* the tick's records as drawn; pixels rebased into bt_fg */
+    uint8_t *bt_fg;
+    size_t   bt_fg_cap;
+    int      bt_nnext;                   /* the next tick's records (positions only), -1 unknown */
+    struct { int16_t actor, x, y, w, h; } bt_next[FG_MAX_RECS];
+    int      bt_pose0[3], bt_pose1[3];   /* free-look: pose drawn, pose of the next tick */
+    FgBlock  bt_tmp[L96_FRAMES_PER_GROUP], bt_lerp;
     long ticks, last_esc;
     int  jumped;
     int  groups_shown;             /* groups fully shown since the last ring drop (audio flush) */
@@ -145,6 +157,7 @@ static void close_level(Chain *c)
 
 static void drop_ring(Chain *c)
 {
+    c->bt_kind = CHAIN_BETWEEN_NONE;
     for (int i = 0; i < RING; i++) l96_group_free(&c->ring[i].g);
     c->head = c->n = 0;
     c->vf = 0;
@@ -218,6 +231,7 @@ Chain *chain_open(const ChainOpts *o)
 void chain_close(Chain *c)
 {
     if (!c) return;
+    free(c->bt_fg);
     drop_ring(c);
     close_level(c);
     if (c->dec_ready) cinepak_free(&c->dec);
@@ -613,6 +627,132 @@ static void save_enter(Chain *c, int seg)
     }
 }
 
+/* ---- display-rate in-betweens -------------------------------------------------------- */
+
+/* After the tick's picture was drawn, before the combat layer: keep that picture and the records
+ * as drawn (Actor_UpdateStates may have swapped in explosion sprites). The group's FG data is freed
+ * when its last tick is done, so the pixels that point into it are moved into a copy. */
+static void between_keep(Chain *c, const Slot *s, const SegInfo *si, const FgBlock *blk, int freelook)
+{
+    memcpy(c->bare, c->frame, sizeof c->bare);
+    c->bt_cur.count = 0;
+    c->bt_hud = 0;
+    if (blk && (freelook || (si->type != SEG_FREELOOK && si->type != SEG_PANO))) {
+        if (s->g.fg_size > c->bt_fg_cap) {
+            uint8_t *p = realloc(c->bt_fg, s->g.fg_size);
+            if (!p) return;
+            c->bt_fg = p; c->bt_fg_cap = s->g.fg_size;
+        }
+        memcpy(c->bt_fg, s->g.fg, s->g.fg_size);
+        c->bt_cur = *blk;
+        for (int i = 0; i < c->bt_cur.count; i++) {
+            FgRecord *r = &c->bt_cur.rec[i];
+            if (r->pixels >= s->g.fg && r->pixels < s->g.fg + s->g.fg_size)
+                r->pixels = c->bt_fg + (r->pixels - s->g.fg);
+        }
+        if (!freelook && !c->o.game && s->g.n_frames) c->bt_hud = (s->g.frame[c->vf].hdr[0x20] & 1) != 0;
+    }
+}
+
+/* End of the tick (c->vf / head already advanced): can the frames up to the next tick be drawn, and
+ * where are the records on the next tick? */
+static void between_next(Chain *c, int seg, int freelook, int type)
+{
+    const FgBlock *nb = NULL;
+    int same = c->vf != 0 || (c->n > 0 && c->ring[c->head].seg == seg);
+    if (same) {
+        if (c->vf != 0) nb = c->vf < c->nblocks ? &c->blocks[c->vf] : NULL;
+        else {
+            const Slot *ns = &c->ring[c->head];
+            if (ns->g.fg_size && fg_parse(ns->g.fg, ns->g.fg_size, c->bt_tmp, L96_FRAMES_PER_GROUP) > 0)
+                nb = &c->bt_tmp[0];
+        }
+    }
+    c->bt_nnext = -1;
+    if (nb) {
+        c->bt_nnext = nb->count;
+        for (int i = 0; i < nb->count; i++) {
+            const FgRecord *r = &nb->rec[i];
+            c->bt_next[i].actor = r->actor;
+            c->bt_next[i].x = r->x; c->bt_next[i].y = r->y; c->bt_next[i].w = r->w; c->bt_next[i].h = r->h;
+        }
+    }
+    if (freelook) {
+        int branch = c->look_branch || (c->o.game && game_branch_pending(c->o.game));
+        if (!same || branch) return;
+        Freelook nx = c->fl;     /* a scripted camera sets the next pose in freelook_begin */
+        if (c->script.n || c->script.pan)
+            fl_script_pose(&nx, &c->script, c->fl_frame, c->fl_entry[0], c->fl_entry[1], c->fl_entry[2]);
+        c->bt_pose1[0] = nx.yaw; c->bt_pose1[1] = nx.pitch; c->bt_pose1[2] = nx.roll;
+        c->bt_kind = CHAIN_BETWEEN_FREELOOK;
+    } else if (c->vt.valid && c->vt.next_same && type != SEG_PANO) {
+        c->bt_kind = CHAIN_BETWEEN_VIDEO;
+    }
+}
+
+int chain_between_kind(const Chain *c) { return c->bt_kind; }
+
+static int wrap_delta(int d)
+{
+    d %= FL_UNITS;
+    if (d > FL_UNITS / 2) d -= FL_UNITS;
+    if (d < -FL_UNITS / 2) d += FL_UNITS;
+    return d;
+}
+
+static int lerp_i(int a, int b, double t) { return a + (int)lround((b - a) * t); }
+
+/* The tick's records moved a fraction t of the way to their place on the next tick. A record moves
+ * when its actor appears exactly once on both ticks and the step is small (no respawn / cut); in
+ * the free-look strip it must also stay on its tile. The sprite image stays the tick's. */
+static void lerp_block(Chain *c, double t, int freelook)
+{
+    FgBlock *o = &c->bt_lerp;
+    *o = c->bt_cur;
+    if (c->bt_nnext < 0) return;
+    for (int i = 0; i < o->count; i++) {
+        FgRecord *r = &o->rec[i];
+        if (r->actor < 0 || r->kind == OBJ_OVERLAY || ((r->kind & OBJ_RAIL) && freelook)) continue;
+        int m = -1, dup = 0;
+        for (int k = 0; k < c->bt_nnext; k++)
+            if (c->bt_next[k].actor == r->actor) { dup |= m >= 0; m = k; }
+        for (int k = 0; k < o->count && !dup; k++)
+            if (k != i && o->rec[k].actor == r->actor) dup = 1;
+        if (m < 0 || dup) continue;
+        int cx0 = 2 * r->x + r->w, cy0 = 2 * r->y + r->h;          /* centres, doubled */
+        int cx1 = 2 * c->bt_next[m].x + c->bt_next[m].w, cy1 = 2 * c->bt_next[m].y + c->bt_next[m].h;
+        if (abs(cx1 - cx0) > 2 * 48 || abs(cy1 - cy0) > 2 * 48) continue;
+        if (freelook && (r->kind & OBJ_ENEMY) && (cy0 / (2 * FL_TILE) != cy1 / (2 * FL_TILE))) continue;
+        r->x = (int16_t)((lerp_i(cx0, cx1, t) - r->w) / 2);
+        r->y = (int16_t)((lerp_i(cy0, cy1, t) - r->h) / 2);
+    }
+}
+
+int chain_draw_between(Chain *c, double t, const uint32_t *bg, uint32_t *out)
+{
+    if (t < 0) t = 0;
+    if (t > 1) t = 1;
+    if (c->bt_kind == CHAIN_BETWEEN_VIDEO) {
+        if (!bg) return 0;
+        lerp_block(c, t, 0);
+        memcpy(out, bg, sizeof c->bare);
+        fg_composite(&c->spr, &c->bt_lerp, out, CHAIN_W, CHAIN_H, c->bt_hud);
+    } else if (c->bt_kind == CHAIN_BETWEEN_FREELOOK) {
+        lerp_block(c, t, 1);
+        Freelook *fl = &c->fl;
+        int y = fl->yaw, p = fl->pitch, r = fl->roll;
+        fl->yaw = (c->bt_pose0[0] + (int)lround(wrap_delta(c->bt_pose1[0] - c->bt_pose0[0]) * t) + FL_UNITS) % FL_UNITS;
+        fl->pitch = lerp_i(c->bt_pose0[1], c->bt_pose1[1], t);
+        fl->roll = c->bt_pose0[2] + (int)lround(wrap_delta(c->bt_pose1[2] - c->bt_pose0[2]) * t);
+        fl_frame(fl, &c->spr, &c->bt_lerp, out, 2);
+        fl->yaw = y; fl->pitch = p; fl->roll = r;
+    } else return 0;
+    /* What the combat layer drew this tick (shots, flash, shake) stays as the tick had it. */
+    for (int q = 0; q < CHAIN_W * CHAIN_H; q++)
+        out[q] = ((c->scene[q] ^ c->bare[q]) & 0xFFFFFFu) ? c->scene[q] : ((out[q] & 0xFFFFFFu) | (c->scene[q] & 0xFF000000u));
+    return 1;
+}
+
 int chain_step(Chain *c, int *new_image, ChainAudioFn fn, void *ud)
 {
     *new_image = 0;
@@ -686,11 +826,14 @@ int chain_step(Chain *c, int *new_image, ChainAudioFn fn, void *ud)
         *new_image = 1;
         drawn = 1;
     } else if (freelook) {
+        c->bt_pose0[0] = c->fl.yaw; c->bt_pose0[1] = c->fl.pitch; c->bt_pose0[2] = c->fl.roll;
         freelook_render(c, blk);
         *new_image = 1;
         drawn = 1;
     }
 
+    c->bt_kind = CHAIN_BETWEEN_NONE;
+    if (drawn) between_keep(c, s, si, blk, freelook);
     int layered = 0;
     if (c->o.game) {
         GameLayers lay = { c->scene, c->ovl };
@@ -713,6 +856,7 @@ int chain_step(Chain *c, int *new_image, ChainAudioFn fn, void *ud)
         /* the next tick continues this segment only if its next group is already buffered */
         c->vt.next_same = c->vt.valid && c->n > 0 && c->ring[c->head].seg == seg && c->ring[c->head].k == k + 1;
     } else c->vt.next_same = c->vt.valid;
+    if (drawn) between_next(c, seg, freelook, si->type);
     return 1;
 }
 

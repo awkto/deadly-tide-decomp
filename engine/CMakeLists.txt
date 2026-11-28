@@ -80,6 +80,16 @@ if(NOT EMSCRIPTEN)
   endif()
 endif()
 
+# Dev tool: dumps ticks and their display-rate in-betweens (chain_draw_between).
+if(NOT EMSCRIPTEN)
+  add_executable(between_dump tools/between_dump.c)
+  target_link_libraries(between_dump PRIVATE dtcore)
+  target_compile_options(between_dump PRIVATE ${DT_WARN})
+  if(MSVC)
+    target_compile_definitions(between_dump PRIVATE _CRT_SECURE_NO_WARNINGS)
+  endif()
+endif()
+
 # Dev tool: scripted headless run of the launcher screen (menu.c), dumps PPM frames.
 if(NOT EMSCRIPTEN)
   add_executable(menu_test tools/menu_test.c)

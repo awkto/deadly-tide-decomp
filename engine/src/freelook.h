@@ -113,7 +113,8 @@ void fl_render(const Freelook *fl, uint32_t *dst);
 
 /* FreeLook_Frame 0x412ab0: paint kind-1 records of `b` into the strip (permanent), kind-2
  * with save-under, render the cube into dst, draw kind-4 records on screen, then restore
- * the kind-2 save-unders. `b` may be NULL. With draw = 0 only the kind-1 paint happens. */
+ * the kind-2 save-unders. `b` may be NULL. With draw = 0 only the kind-1 paint happens; with draw = 2
+ * it is skipped (a redraw of the same tick from another pose). */
 void fl_frame(Freelook *fl, const SpriteCtx *spr, const FgBlock *b, uint32_t *dst, int draw);
 
 #endif

@@ -204,6 +204,8 @@ typedef struct {
     int have_scene;            /* a scene layer has been shown (display-rate redraws may start) */
     Smooth *sm;                /* smooth pack reader (g_smooth), NULL when off */
     int sm_n, sm_j;            /* in-betweens ready after the shown tick, the one on screen (0 = the tick) */
+    int sm_kind;               /* chain_between_kind of the shown tick (NONE when nothing to draw) */
+    double sm_ph;              /* free-look: phase of the last redraw (0..1 of a tick) */
     uint64_t sm_shown_ms;      /* wall time the shown tick reached the screen */
     uint64_t last_present_ms, start_ms;
 } Player;
@@ -262,6 +264,7 @@ static void draw_pause(const Player *p)
  * the crosshair at the CURRENT aim. Purely cosmetic: the game's own aim, hit tests and RNG stay on the
  * 15 Hz tick. */
 static unsigned g_presents;   /* plat_present_layers calls (dt_presents() on the web) */
+static unsigned g_between;    /* in-between scenes presented (--smooth) */
 static void present_game(Player *p, int fresh, const uint32_t *scene)
 {
     static uint32_t ov[CHAIN_W * CHAIN_H];
@@ -314,7 +317,7 @@ static int play_init(Player *p, const ChainOpts *co, int scale, long max_frames,
     plat_text_input(0);
     plat_skip_requested(); plat_act_requested(); plat_any_input(); plat_take_keys();
     p->start_ms = plat_time_ms();
-    if (g_smooth && pace && smooth_available()) p->sm = smooth_new(co->data_dir);
+    if (g_smooth && pace) p->sm = smooth_new(co->data_dir);   /* without a WebP decoder: free-look only */
     p->sink.pace = pace;
     p->sink.frame_no = &p->frame_no;
     p->pace = pace;
@@ -398,28 +401,40 @@ static int play_tick(Player *p)
     if (shown) {
         present_game(p, 1, NULL); g_presented++;
         p->sm_shown_ms = plat_time_ms();
-        p->sm_n = 0; p->sm_j = 0;
+        p->sm_n = 0; p->sm_j = 0; p->sm_ph = 0; p->sm_kind = CHAIN_BETWEEN_NONE;
         if (p->sm && p->pace) {   /* after the present: decoding the in-betweens must not delay the tick */
-            ChainVideoTick vt;
-            chain_video_tick(c, &vt);
-            p->sm_n = smooth_prepare(p->sm, vt.stem, vt.valid, vt.seg, vt.group, vt.vf, vt.next_same, vt.video,
-                                     chain_scene(c));
+            p->sm_kind = chain_between_kind(c);
+            if (p->sm_kind == CHAIN_BETWEEN_VIDEO) {
+                ChainVideoTick vt;
+                chain_video_tick(c, &vt);
+                p->sm_n = smooth_prepare(p->sm, vt.stem, vt.valid, vt.seg, vt.group, vt.vf, vt.next_same, vt.video);
+                if (!p->sm_n) p->sm_kind = CHAIN_BETWEEN_NONE;
+            }
         }
     }
     else if (p->have_scene) {
-        /* display rate: the crosshair moves; with a smooth pack the scene steps through the in-betweens
-         * of the shown tick, timed from when that tick reached the screen (wall clock: the audio clock
-         * advances in device-buffer steps, tens of ms in a browser, too coarse to place them). An
-         * in-between goes out as soon as it is due; crosshair-only redraws keep the old rate limit. */
-        int j = 0;
-        if (p->sm_n > 0) {
-            double ph = (double)(plat_time_ms() - p->sm_shown_ms) * L96_VIDEO_FPS / 1000.0;
-            j = (int)(ph * (p->sm_n + 1));
-            if (j < 0) j = 0;
+        /* display rate: the crosshair moves; with --smooth the scene moves on too, timed from when the
+         * tick reached the screen (wall clock: the audio clock advances in device-buffer steps, tens of ms
+         * in a browser, too coarse to place them). Video: the pack's in-betweens, each one as soon as it
+         * is due. Free-look: the camera turns at display rate (a redraw every present). Crosshair-only
+         * redraws keep the old rate limit. */
+        static uint32_t between[CHAIN_W * CHAIN_H];
+        double ph = (double)(plat_time_ms() - p->sm_shown_ms) * L96_VIDEO_FPS / 1000.0;
+        if (ph < 0) ph = 0;
+        if (ph > 1) ph = 1;
+        int gate = plat_time_ms() - p->last_present_ms >= (plat_vsync() ? 2u : 15u);
+        if (p->sm_kind == CHAIN_BETWEEN_VIDEO) {
+            int j = (int)(ph * (p->sm_n + 1));
             if (j > p->sm_n) j = p->sm_n;
-        }
-        if (j > p->sm_j) { p->sm_j = j; present_game(p, 1, smooth_frame(p->sm, j)); }
-        else if (plat_time_ms() - p->last_present_ms >= (plat_vsync() ? 2u : 15u)) present_game(p, 0, NULL);
+            if (j > p->sm_j && chain_draw_between(c, (double)j / (p->sm_n + 1), smooth_frame(p->sm, j), between)) {
+                p->sm_j = j; g_between++;
+                present_game(p, 1, between);
+            } else if (gate) present_game(p, 0, NULL);
+        } else if (p->sm_kind == CHAIN_BETWEEN_FREELOOK && ph > p->sm_ph && gate) {
+            p->sm_ph = ph;
+            if (chain_draw_between(c, ph, NULL, between)) { g_between++; present_game(p, 1, between); }
+            else present_game(p, 0, NULL);
+        } else if (gate) present_game(p, 0, NULL);
     }
     return p->rc != 0;
 }
@@ -440,8 +455,9 @@ static int play_finish(Player *p)
     }
     if (p->game) game_print_stats(p->game, stderr);
     if (p->sm) {
-        fprintf(stderr, "smooth: %u ticks, %u smoothed, %u hash mismatches, %u without in-betweens, %u errors\n",
-                smooth_stat(0), smooth_stat(1), smooth_stat(2), smooth_stat(3), smooth_stat(4));
+        fprintf(stderr, "smooth: %u ticks, %u smoothed, %u hash mismatches, %u without in-betweens, %u errors, "
+                "%u in-between scenes shown\n",
+                smooth_stat(0), smooth_stat(1), smooth_stat(2), smooth_stat(3), smooth_stat(4), g_between);
         smooth_free(p->sm); p->sm = NULL;
     }
     chain_close(p->c);
@@ -766,8 +782,9 @@ static void usage(void)
         "                     the folder is the remembered one, else the exe's folder, else the current dir\n"
         "  --scale S          window scale (default 3)\n"
         "  --count N          stop after N ticks (1/15 s each)\n"
-        "  --smooth           show a smooth pack (STEM.S60 next to the .L96 files, tools/smooth/) if the\n"
-        "                     build can decode it (browser build only for now)\n"
+        "  --smooth           draw frames between the 15 Hz ticks: the free-look camera turns and sprites\n"
+        "                     move at display rate; video uses a smooth pack (STEM.S60 next to the .L96\n"
+        "                     files, tools/smooth/) if the build can decode it (browser build only for now)\n"
         "  --dump-frames DIR  headless: write composited frames as PPM\n"
         "  --every N          with --dump-frames: write every Nth tick only\n"
         "  --headless         run the chain with no window, audio or output (prints the sequence)\n"

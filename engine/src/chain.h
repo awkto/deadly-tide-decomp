@@ -70,6 +70,15 @@ typedef struct {
 } ChainVideoTick;
 void chain_video_tick(const Chain *c, ChainVideoTick *t);
 
+/* Display-rate in-betweens of the last tick (purely cosmetic: game logic, hit tests and RNG stay on the
+ * 15 Hz tick). kind: NONE, VIDEO (needs a background, e.g. a smooth.h in-between of the bare video), or
+ * FREELOOK (the camera turns from the tick's pose to the next tick's, already known). draw: the scene at
+ * fraction t (0..1) of the way to the next tick, sprites moved likewise; what the combat layer drew
+ * (shots, flash, shake) is kept as the tick had it. Returns 1 when `out` was filled. */
+enum { CHAIN_BETWEEN_NONE, CHAIN_BETWEEN_VIDEO, CHAIN_BETWEEN_FREELOOK };
+int chain_between_kind(const Chain *c);
+int chain_draw_between(Chain *c, double t, const uint32_t *bg, uint32_t *out);
+
 const uint32_t *chain_frame(const Chain *c);   /* CHAIN_W x CHAIN_H XRGB8888, the full composite */
 /* The same picture as two layers (valid once a tick had a picture): the scene (video + in-world
  * sprites, free-look output) and the UI overlay (alpha 255 where drawn; no crosshair, see

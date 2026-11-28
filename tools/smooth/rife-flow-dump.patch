@@ -1,0 +1,61 @@
+diff --git a/src/main.cpp b/src/main.cpp
+index 2b47317..1236e79 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -96,6 +96,7 @@ static std::vector<int> parse_optarg_int_array(const char* optarg)
+ #include "benchmark.h"
+ 
+ #include "rife.h"
++extern thread_local char g_flow_dump[1024];
+ 
+ #include "filesystem_utils.h"
+ 
+@@ -357,6 +358,7 @@ void* proc(void* args)
+         if (v.id == -233)
+             break;
+ 
++        if (getenv("FLOW_DUMP")) snprintf(g_flow_dump, sizeof g_flow_dump, "%s.flow", v.outpath.c_str()); else g_flow_dump[0] = 0;
+         rife->process(v.in0image, v.in1image, v.timestep, v.outimage);
+ 
+         tosave.put(v);
+diff --git a/src/rife.cpp b/src/rife.cpp
+index 66ce4c5..75d2aa7 100644
+--- a/src/rife.cpp
++++ b/src/rife.cpp
+@@ -1,6 +1,8 @@
+ // rife implemented with ncnn library
+ 
+ #include "rife.h"
++thread_local char g_flow_dump[1024];
++
+ 
+ #include <algorithm>
+ #include <vector>
+@@ -4348,6 +4350,27 @@ int RIFE::process_v4_cpu(const ncnn::Mat& in0image, const ncnn::Mat& in1image, f
+             ex.input("in0", in0_padded);
+             ex.input("in1", in1_padded);
+             ex.input("in2", timestep_padded);
++            if (g_flow_dump[0])
++            {
++                ncnn::Extractor ex2 = flownet.create_extractor();
++                ex2.set_light_mode(false);
++                ex2.input("in0", in0_padded);
++                ex2.input("in1", in1_padded);
++                ex2.input("in2", timestep_padded);
++                ncnn::Mat fl, mk;
++                int r1 = ex2.extract("327", fl);
++                int r2 = ex2.extract("332", mk);
++                if (r1 || r2) fprintf(stderr, "flow dump: extract %d %d\n", r1, r2);
++                FILE* fp = fopen(g_flow_dump, "wb");
++                if (fp)
++                {
++                    int hdr[4] = { fl.w, fl.h, fl.c, mk.c };
++                    fwrite(hdr, sizeof(int), 4, fp);
++                    for (int q = 0; q < fl.c; q++) fwrite((const float*)fl.channel(q), sizeof(float), (size_t)fl.w * fl.h, fp);
++                    for (int q = 0; q < mk.c; q++) fwrite((const float*)mk.channel(q), sizeof(float), (size_t)mk.w * mk.h, fp);
++                    fclose(fp);
++                }
++            }
+             ex.extract("out0", out_padded);
+         }
+ 

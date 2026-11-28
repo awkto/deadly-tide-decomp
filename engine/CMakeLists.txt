@@ -38,7 +38,7 @@ if(NOT DT_PLATFORM_SRC)
 endif()
 
 # Portable core: container reader + codec. No SDL, no threads.
-add_library(dtcore STATIC src/l96.c src/cinepak.c src/scene.c src/sprites.c src/chain.c src/game.c src/bot.c src/freelook.c src/save.c src/peres.c src/menu.c src/upscale.c)
+add_library(dtcore STATIC src/l96.c src/cinepak.c src/scene.c src/sprites.c src/chain.c src/game.c src/bot.c src/freelook.c src/save.c src/peres.c src/menu.c src/upscale.c src/smooth.c)
 target_include_directories(dtcore PUBLIC src)
 if(NOT MSVC)
   target_link_libraries(dtcore PUBLIC m)
@@ -70,6 +70,16 @@ if(NOT EMSCRIPTEN)
   endif()
 endif()
 
+# Dev tool: every decoded video frame of an L96 file, per segment (input for a smooth pack, tools/smooth/).
+if(NOT EMSCRIPTEN)
+  add_executable(video_dump tools/video_dump.c)
+  target_link_libraries(video_dump PRIVATE dtcore)
+  target_compile_options(video_dump PRIVATE ${DT_WARN})
+  if(MSVC)
+    target_compile_definitions(video_dump PRIVATE _CRT_SECURE_NO_WARNINGS)
+  endif()
+endif()
+
 # Dev tool: scripted headless run of the launcher screen (menu.c), dumps PPM frames.
 if(NOT EMSCRIPTEN)
   add_executable(menu_test tools/menu_test.c)
@@ -97,8 +107,8 @@ if(EMSCRIPTEN)
   set_target_properties(deadlytide PROPERTIES SUFFIX ".js")
   target_link_options(deadlytide PRIVATE
     -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=64MB -sMAXIMUM_MEMORY=2GB
-    "-sEXPORTED_FUNCTIONS=_main,_dt_start,_dt_segment_count,_dt_launcher,_dt_frames,_dt_presents,_dt_set_filter,_malloc,_free"
-    "-sEXPORTED_RUNTIME_METHODS=FS,HEAPU8,ccall,cwrap,UTF8ToString,stringToUTF8,lengthBytesUTF8"
+    "-sEXPORTED_FUNCTIONS=_main,_dt_start,_dt_segment_count,_dt_launcher,_dt_frames,_dt_presents,_dt_set_filter,_dt_set_smooth,_dt_smooth_stat,_malloc,_free"
+    "-sEXPORTED_RUNTIME_METHODS=FS,HEAPU8,HEAPU32,ccall,cwrap,UTF8ToString,stringToUTF8,lengthBytesUTF8"
     -sFORCE_FILESYSTEM=1 -sENVIRONMENT=web -sASYNCIFY=1 -sASYNCIFY_STACK_SIZE=65536 -sSTACK_SIZE=1MB -O2)
   add_custom_command(TARGET deadlytide POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/web $<TARGET_FILE_DIR:deadlytide>)

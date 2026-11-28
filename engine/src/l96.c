@@ -95,6 +95,8 @@ static L96OpenFn g_open = stdio_open;
 
 void l96_set_open_fn(L96OpenFn fn) { g_open = fn ? fn : stdio_open; }
 
+int l96_reader_open(const char *path, L96Reader *out) { return g_open(path, out); }
+
 int l96_exists(const char *path)
 {
     L96Reader r;

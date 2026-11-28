@@ -1,0 +1,61 @@
+/*
+ * smooth.h - optional "smooth pack" playback: precomputed in-between video frames (e.g. RIFE, 15 -> 60 fps)
+ * shown between the 15 Hz ticks. Non-original and never shipped: a pack is made from the user's own game
+ * data (tools/smooth/). Format "DTS60" v1, little-endian, one file per level (LEVEL01.S60):
+ *   header   char magic[8] = "DTS60\0\0\0"; u32 version = 1; u32 n_segments (the L96's); u32 sub (in-betweens
+ *            per frame, 3); u32 width (320); u32 height (200)
+ *   seg dir  n_segments x { u64 offset of the segment's table (0 = none); u32 n_frames; u32 n_groups }
+ *   segment  n_groups x u32 first frame index of group k; then n_frames x { u32 hash of frame i; u32 size;
+ *            u64 offset } where the blob is `sub` images (u32 length each, then WebP data) between frame i and
+ *            frame i+1 at t = 1/(sub+1) .. sub/(sub+1); size 0 = none (last frame of a segment, cuts).
+ * hash: smooth_hash() of the decoded 320x200 video frame (before sprites), so a frame the engine decoded
+ * differently (another decoder state) is never smoothed with pictures that do not belong to it.
+ */
+#ifndef DT_SMOOTH_H
+#define DT_SMOOTH_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define SMOOTH_MAGIC "DTS60\0\0\0"
+#define SMOOTH_VERSION 1
+#define SMOOTH_MAX_SUB 7
+
+/* FNV-1a over the RGB bytes (alpha ignored) of n XRGB pixels. */
+static inline uint32_t smooth_hash(const uint32_t *px, size_t n)
+{
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < n; i++) {
+        uint32_t p = px[i];
+        h = (h ^ (p & 255)) * 16777619u;
+        h = (h ^ (p >> 8 & 255)) * 16777619u;
+        h = (h ^ (p >> 16 & 255)) * 16777619u;
+    }
+    return h;
+}
+
+struct Smooth;
+typedef struct Smooth Smooth;
+
+/* Decodes one WebP image into 320x200 XRGB8888; 0 = ok. Platform supplied (the browser decodes WebP
+ * natively); without one smoothing is off. */
+typedef int (*SmoothDecodeFn)(const uint8_t *data, size_t n, uint32_t *xrgb);
+void smooth_set_decoder(SmoothDecodeFn fn);
+int  smooth_available(void);
+
+Smooth *smooth_new(const char *data_dir);
+void    smooth_free(Smooth *s);
+
+/* After a tick that showed a picture: prepare the in-betweens that follow it. `scene` is that tick's scene
+ * layer; every pixel where it differs from the bare video (sprites, explosions) is kept as it is, the rest
+ * comes from the in-between picture. Returns the number of in-betweens ready (0 = none: no pack for the
+ * level, no entry, a hash mismatch, a cut, or the next tick leaves the segment). */
+int smooth_prepare(Smooth *s, const char *stem, int valid, int seg, int group, int vf, int next_same,
+                   const uint32_t *video, const uint32_t *scene);
+const uint32_t *smooth_frame(const Smooth *s, int j);   /* j = 1..n: in-between j of n+1 steps */
+
+/* Counters: 0 ticks asked, 1 smoothed, 2 hash mismatches, 3 no entry / cut / last frame, 4 errors,
+ * 5 in-betweens handed out (smooth_frame). */
+unsigned smooth_stat(int i);
+
+#endif

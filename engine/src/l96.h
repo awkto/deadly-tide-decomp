@@ -41,6 +41,7 @@ typedef struct L96Reader {
 } L96Reader;
 typedef int (*L96OpenFn)(const char *path, L96Reader *out);  /* 0 = ok */
 void l96_set_open_fn(L96OpenFn fn);   /* NULL restores the stdio default */
+int  l96_reader_open(const char *path, L96Reader *out);   /* any file, through the current open fn */
 
 typedef struct {
     L96Reader   rd;

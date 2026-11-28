@@ -53,6 +53,8 @@ struct Chain {
     uint32_t frame[CHAIN_W * CHAIN_H];   /* full composite (scene + UI) */
     uint32_t scene[CHAIN_W * CHAIN_H];   /* picture without the UI */
     uint32_t ovl[CHAIN_W * CHAIN_H];     /* UI, alpha 255 where drawn */
+    uint32_t video[CHAIN_W * CHAIN_H];   /* the decoded video frame alone (before sprites), for smooth.h */
+    ChainVideoTick vt;                   /* what the last chain_step showed, for smooth.h */
     long ticks, last_esc;
     int  jumped;
     int  groups_shown;             /* groups fully shown since the last ring drop (audio flush) */
@@ -631,6 +633,7 @@ int chain_step(Chain *c, int *new_image, ChainAudioFn fn, void *ud)
     int nticks = s->g.n_frames ? s->g.n_frames : L96_FRAMES_PER_GROUP;
 
     int prev_seg = c->disp_seg;
+    c->vt.valid = 0; c->vt.next_same = 0;
     if (c->vf == 0) {
         if (s->seg != c->disp_seg || s->k == 0) {
             c->disp_seg = s->seg;
@@ -670,6 +673,8 @@ int chain_step(Chain *c, int *new_image, ChainAudioFn fn, void *ud)
                 memcpy(c->frame + (size_t)y * CHAIN_W, c->dec.pixels + (size_t)y * (size_t)w,
                        (size_t)(w < CHAIN_W ? w : CHAIN_W) * sizeof(uint32_t));
         }
+        memcpy(c->video, c->frame, sizeof c->video);
+        c->vt.valid = 1; c->vt.seg = s->seg; c->vt.group = s->k; c->vt.vf = c->vf;
         /* Sprites: types 2/6 draw their records into the panorama texture instead (not done yet). */
         if (si->type != SEG_FREELOOK && si->type != SEG_PANO && c->vf < c->nblocks) {
             const uint8_t *hdr = s->g.frame[c->vf].hdr;
@@ -698,14 +703,24 @@ int chain_step(Chain *c, int *new_image, ChainAudioFn fn, void *ud)
     if (freelook) freelook_update(c, s, blk);
 
     c->ticks++;
+    int seg = s->seg, k = s->k;
     if (++c->vf >= nticks) {
         l96_group_free(&s->g);
         c->head = (c->head + 1) % RING;
         c->n--;
         c->vf = 0;
         c->groups_shown++;
-    }
+        /* the next tick continues this segment only if its next group is already buffered */
+        c->vt.next_same = c->vt.valid && c->n > 0 && c->ring[c->head].seg == seg && c->ring[c->head].k == k + 1;
+    } else c->vt.next_same = c->vt.valid;
     return 1;
+}
+
+void chain_video_tick(const Chain *c, ChainVideoTick *t)
+{
+    *t = c->vt;
+    t->stem = c->stem;
+    t->video = c->video;
 }
 
 const uint32_t *chain_frame(const Chain *c) { return c->frame; }

@@ -60,6 +60,16 @@ int chain_fill(Chain *c, int ahead, ChainAudioFn fn, void *ud);
  * only when nothing is buffered. */
 int chain_step(Chain *c, int *new_image, ChainAudioFn fn, void *ud);
 
+/* The video frame the last chain_step decoded (smooth.h): valid = 0 when that tick had no video (free-look,
+ * no frames). next_same: the following tick shows the next frame of the same segment, unless a branch that
+ * is not known yet (death, kill, look pick) cuts in. video: the decoded frame alone, before sprites. */
+typedef struct {
+    int valid, seg, group, vf, next_same;
+    const char *stem;
+    const uint32_t *video;
+} ChainVideoTick;
+void chain_video_tick(const Chain *c, ChainVideoTick *t);
+
 const uint32_t *chain_frame(const Chain *c);   /* CHAIN_W x CHAIN_H XRGB8888, the full composite */
 /* The same picture as two layers (valid once a tick had a picture): the scene (video + in-world
  * sprites, free-look output) and the UI overlay (alpha 255 where drawn; no crosshair, see

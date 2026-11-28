@@ -18,6 +18,7 @@
 #endif
 
 #include "chain.h"
+#include "smooth.h"
 #include "game.h"
 #include "input.h"
 #include "l96.h"
@@ -38,6 +39,7 @@ static CombatOpts g_cx = { 0, 0, 0, 0, 0, 0, 1, 0, 0 };
  * FlipControl. */
 static int g_use_joy = -1, g_flip;
 static int g_live_aim;        /* the human aim (input_mouse) drives the game: the crosshair may follow it live */
+static int g_smooth;          /* --smooth / dt_set_smooth: show smooth-pack in-betweens (smooth.h) */
 static int g_filter_cli = -1; /* --filter / dt_set_filter: -1 = from the pilot's GRAPHIC QUALITY, else PLAT_FILTER_* */
 
 static int difficulty_index(int reg) { return reg == 1 ? 0 : reg == 2 ? 2 : 1; }
@@ -200,6 +202,9 @@ typedef struct {
     int paused, help;          /* Pause/F3/focus loss; F1 help page over the paused frame */
     unsigned pause_tick;
     int have_scene;            /* a scene layer has been shown (display-rate redraws may start) */
+    Smooth *sm;                /* smooth pack reader (g_smooth), NULL when off */
+    int sm_n, sm_j;            /* in-betweens ready after the shown tick, the one on screen (0 = the tick) */
+    uint64_t sm_shown_ms;      /* wall time the shown tick reached the screen */
     uint64_t last_present_ms, start_ms;
 } Player;
 
@@ -257,7 +262,7 @@ static void draw_pause(const Player *p)
  * the crosshair at the CURRENT aim. Purely cosmetic: the game's own aim, hit tests and RNG stay on the
  * 15 Hz tick. */
 static unsigned g_presents;   /* plat_present_layers calls (dt_presents() on the web) */
-static void present_game(Player *p, int fresh)
+static void present_game(Player *p, int fresh, const uint32_t *scene)
 {
     static uint32_t ov[CHAIN_W * CHAIN_H];
     memcpy(ov, chain_overlay(p->c), sizeof ov);
@@ -274,7 +279,7 @@ static void present_game(Player *p, int fresh)
         }
         game_draw_crosshair_at(p->game, ov, x, y);
     }
-    plat_present_layers(fresh ? chain_scene(p->c) : NULL, ov, CHAIN_W, CHAIN_H);
+    plat_present_layers(scene ? scene : fresh ? chain_scene(p->c) : NULL, ov, CHAIN_W, CHAIN_H);
     p->have_scene = 1;
     p->last_present_ms = plat_time_ms();
     g_presents++;
@@ -286,7 +291,7 @@ static void set_paused(Player *p, int on)
     plat_audio_pause(on);
     if (on) { draw_pause(p); fprintf(stderr, "paused\n"); }
     else {
-        if (p->have_scene) present_game(p, 1);
+        if (p->have_scene) present_game(p, 1, NULL);
         fprintf(stderr, "resumed\n");
     }
 }
@@ -309,6 +314,7 @@ static int play_init(Player *p, const ChainOpts *co, int scale, long max_frames,
     plat_text_input(0);
     plat_skip_requested(); plat_act_requested(); plat_any_input(); plat_take_keys();
     p->start_ms = plat_time_ms();
+    if (g_smooth && pace && smooth_available()) p->sm = smooth_new(co->data_dir);
     p->sink.pace = pace;
     p->sink.frame_no = &p->frame_no;
     p->pace = pace;
@@ -389,9 +395,32 @@ static int play_tick(Player *p)
         if (!p->pace) break;
         if (chain_fill(c, AHEAD, sink_audio, &p->sink) != 0) { p->rc = 1; break; }
     }
-    if (shown) { present_game(p, 1); g_presented++; }
-    else if (p->have_scene && plat_time_ms() - p->last_present_ms >= (plat_vsync() ? 2u : 15u))
-        present_game(p, 0);       /* display rate: only the UI layer (crosshair) moves */
+    if (shown) {
+        present_game(p, 1, NULL); g_presented++;
+        p->sm_shown_ms = plat_time_ms();
+        p->sm_n = 0; p->sm_j = 0;
+        if (p->sm && p->pace) {   /* after the present: decoding the in-betweens must not delay the tick */
+            ChainVideoTick vt;
+            chain_video_tick(c, &vt);
+            p->sm_n = smooth_prepare(p->sm, vt.stem, vt.valid, vt.seg, vt.group, vt.vf, vt.next_same, vt.video,
+                                     chain_scene(c));
+        }
+    }
+    else if (p->have_scene) {
+        /* display rate: the crosshair moves; with a smooth pack the scene steps through the in-betweens
+         * of the shown tick, timed from when that tick reached the screen (wall clock: the audio clock
+         * advances in device-buffer steps, tens of ms in a browser, too coarse to place them). An
+         * in-between goes out as soon as it is due; crosshair-only redraws keep the old rate limit. */
+        int j = 0;
+        if (p->sm_n > 0) {
+            double ph = (double)(plat_time_ms() - p->sm_shown_ms) * L96_VIDEO_FPS / 1000.0;
+            j = (int)(ph * (p->sm_n + 1));
+            if (j < 0) j = 0;
+            if (j > p->sm_n) j = p->sm_n;
+        }
+        if (j > p->sm_j) { p->sm_j = j; present_game(p, 1, smooth_frame(p->sm, j)); }
+        else if (plat_time_ms() - p->last_present_ms >= (plat_vsync() ? 2u : 15u)) present_game(p, 0, NULL);
+    }
     return p->rc != 0;
 }
 
@@ -410,6 +439,11 @@ static int play_finish(Player *p)
                 g_presents, g_presented, secs, (double)g_presents / secs, (double)g_presented / secs);
     }
     if (p->game) game_print_stats(p->game, stderr);
+    if (p->sm) {
+        fprintf(stderr, "smooth: %u ticks, %u smoothed, %u hash mismatches, %u without in-betweens, %u errors\n",
+                smooth_stat(0), smooth_stat(1), smooth_stat(2), smooth_stat(3), smooth_stat(4));
+        smooth_free(p->sm); p->sm = NULL;
+    }
     chain_close(p->c);
     game_free(p->game);
     if (!g_keep_window) plat_shutdown();
@@ -732,6 +766,8 @@ static void usage(void)
         "                     the folder is the remembered one, else the exe's folder, else the current dir\n"
         "  --scale S          window scale (default 3)\n"
         "  --count N          stop after N ticks (1/15 s each)\n"
+        "  --smooth           show a smooth pack (STEM.S60 next to the .L96 files, tools/smooth/) if the\n"
+        "                     build can decode it (browser build only for now)\n"
         "  --dump-frames DIR  headless: write composited frames as PPM\n"
         "  --every N          with --dump-frames: write every Nth tick only\n"
         "  --headless         run the chain with no window, audio or output (prints the sequence)\n"
@@ -798,6 +834,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--scale") && more) scale = atoi(argv[++i]);
         else if (!strcmp(a, "--count") && more) count = atol(argv[++i]);
         else if (!strcmp(a, "--dump-frames") && more) dump = argv[++i];
+        else if (!strcmp(a, "--smooth")) g_smooth = 1;
         else if (!strcmp(a, "--every") && more) every = atoi(argv[++i]);
         else if (!strcmp(a, "--seed") && more) seed = strtoul(argv[++i], NULL, 0);
         else if (!strcmp(a, "--menu")) menu_flag = 1;

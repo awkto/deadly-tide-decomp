@@ -22,7 +22,7 @@
 <h2>Deadly Tide (1996) - web player</h2>
 <p id="intro">Pick your own <code>.L96</code> files from the game CD (e.g. LOGOS.L96, LEVEL01.L96), plus <code>DT.EXE</code> for the original launcher menu. You can also drop a whole CD folder (cd1..cd4 subfolders are fine). Nothing is uploaded; files stay in your browser.</p>
 <div id="drop">
- <input id="files" type="file" multiple accept=".l96,.L96,.exe,.EXE"> or drop files / a folder here<br><br>
+ <input id="files" type="file" multiple accept=".l96,.L96,.exe,.EXE,.s60,.S60"> or drop files / a folder here<br><br>
  <label>Start: <select id="mode">
    <option value="3">Launcher (original menu; needs DT.EXE)</option>
    <option value="0">Level from segment</option>
@@ -39,7 +39,8 @@
    <option value="2">Smooth (Catmull-Rom 2x)</option>
    <option value="1">Linear</option>
    <option value="0">Nearest (pixels)</option>
- </select></label><br><br>
+ </select></label>
+ <label id="smoothbox" style="display:none" title="Experimental: precomputed in-between frames (STEM.S60 smooth packs) play the 15 fps video at 60 fps"><input type="checkbox" id="smooth" checked> Smooth video (60 fps, experimental)</label><br><br>
  <label>File: <select id="file"></select></label>
  <label>Segment: <select id="seg"></select></label>
  <button id="play" disabled>Play</button>
@@ -104,7 +105,8 @@ $('fs').onclick = () => { if (document.fullscreenElement) document.exitFullscree
 const PREF = 'dt_web_prefs';
 let prefs = {};
 try { prefs = JSON.parse(localStorage.getItem(PREF) || '{}'); } catch (e) {}
-function savePrefs() { try { localStorage.setItem(PREF, JSON.stringify({ mode: $('mode').value, difficulty: $('difficulty').value })); } catch (e) {} }
+function savePrefs() { try { localStorage.setItem(PREF, JSON.stringify({ mode: $('mode').value, difficulty: $('difficulty').value, smooth: $('smooth').checked })); } catch (e) {} }
+if (prefs.smooth === false) $('smooth').checked = false;
 if (prefs.mode !== undefined && $('mode').querySelector('option[value="' + prefs.mode + '"]')) $('mode').value = prefs.mode;
 if (prefs.difficulty !== undefined && $('difficulty').querySelector('option[value="' + prefs.difficulty + '"]')) $('difficulty').value = prefs.difficulty;
 
@@ -170,6 +172,10 @@ async function addFiles(list) {
       if (prefs.mode === undefined) $('mode').value = '3';
       syncMode(); log('loaded DT.EXE (' + (f.size >> 10) + ' KB)'); continue;
     }
+    if (name.endsWith('.S60')) {   // smooth pack (60 fps in-betweens), read lazily like the .L96 files
+      Module.l96Files[name] = f; $('smoothbox').style.display = '';
+      log('loaded smooth pack ' + name + ' (' + (f.size >> 10) + ' KB)'); continue;
+    }
     if (!name.endsWith('.L96')) { log('skipping ' + f.name); continue; }
     Module.l96Files[name] = f;   // read lazily via File.slice(); no copy
     if (!loaded[name]) { loaded[name] = true; const o = document.createElement('option'); o.value = o.textContent = name; $('file').appendChild(o); }
@@ -196,6 +202,7 @@ $('files').onchange = e => addFiles(e.target.files);
 $('file').onchange = refreshSegs;
 $('mode').onchange = () => { syncMode(); savePrefs(); };
 $('difficulty').onchange = savePrefs;
+$('smooth').onchange = savePrefs;
 syncMode();
 const dropZone = document.body;
 dropZone.ondragover = e => { e.preventDefault(); dropZone.classList.add('over'); };
@@ -225,6 +232,7 @@ $('play').onclick = () => {   // user gesture: lets the browser start audio
   savePrefs();
   const fail = (what, rc) => { setPlaying(false); log(what + ' failed: ' + rc); };
   Module.ccall('dt_set_filter', null, ['number'], [+$('filter').value]);
+  Module.ccall('dt_set_smooth', null, ['number'], [$('smoothbox').style.display === 'none' ? 0 : +$('smooth').checked]);
   if (mode === 3) {
     setPlaying(true, 'Launcher');
     Module.ccall('dt_launcher', 'number', [], [], { async: true }).then(rc => { if (rc < 0) fail('dt_launcher', rc); });

@@ -100,6 +100,33 @@ static int web_l96_open(const char *path, L96Reader *out)
     return 0;
 }
 
+/* Smooth pack in-betweens are WebP: the browser decodes them (createImageBitmap), straight into XRGB. */
+EM_ASYNC_JS(int, js_webp_decode, (const uint8_t *src, int n, uint32_t *dst), {
+    var t0 = performance.now();
+    try {
+        var bmp = await createImageBitmap(new Blob([HEAPU8.slice(src, src + n)], { type: 'image/webp' }),
+                                          { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+        if (bmp.width !== 320 || bmp.height !== 200) { bmp.close(); return -1; }
+        var cv = Module.smCanvas || (Module.smCanvas = new OffscreenCanvas(320, 200));
+        var cx = Module.smCtx || (Module.smCtx = cv.getContext('2d', { willReadFrequently: true }));
+        cx.drawImage(bmp, 0, 0); bmp.close();
+        var d = cx.getImageData(0, 0, 320, 200).data, o = HEAPU32, q = dst >> 2;
+        for (var i = 0; i < 64000; i++) o[q + i] = (0xFF000000 | d[4 * i] << 16 | d[4 * i + 1] << 8 | d[4 * i + 2]) >>> 0;
+        var st = Module.smStats || (Module.smStats = { n: 0, ms: 0, max: 0 }), dt = performance.now() - t0;
+        st.n++; st.ms += dt; if (dt > st.max) st.max = dt;
+        return 0;
+    } catch (e) { console.error('webp decode failed', e); return -1; }
+})
+static int web_webp_decode(const uint8_t *data, size_t n, uint32_t *xrgb) { return js_webp_decode(data, (int)n, xrgb); }
+
+/* 1 = show smooth-pack in-betweens (STEM.S60 among the files) from the next start. */
+EMSCRIPTEN_KEEPALIVE
+void dt_set_smooth(int on) { g_smooth = on != 0; smooth_set_decoder(web_webp_decode); }
+
+/* Smooth counters (smooth_stat): 0 ticks, 1 smoothed, 2 hash mismatches, 3 none, 4 errors. */
+EMSCRIPTEN_KEEPALIVE
+unsigned dt_smooth_stat(int i) { return smooth_stat(i); }
+
 EMSCRIPTEN_KEEPALIVE
 unsigned dt_frames(void) { return g_presented; }
 

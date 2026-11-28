@@ -39,6 +39,8 @@ static CombatOpts g_cx = { 0, 0, 0, 0, 0, 0, 1, 0, 0 };
  * FlipControl. */
 static int g_use_joy = -1, g_flip;
 static int g_live_aim;        /* the human aim (input_mouse) drives the game: the crosshair may follow it live */
+static int g_skip_req;        /* the web page's Skip button (dt_skip) */
+static int g_can_skip;        /* a cinematic is on screen (chain_can_skip), for the page's Skip button */
 static int g_smooth;          /* --smooth / dt_set_smooth: show smooth-pack in-betweens (smooth.h) */
 static int g_filter_cli = -1; /* --filter / dt_set_filter: -1 = from the pilot's GRAPHIC QUALITY, else PLAT_FILTER_* */
 
@@ -129,7 +131,8 @@ static int parse_keys(const char *s)
     while (*s && g_nkeys < MAX_KEYS) {
         int k, l = 3;
         if (!strncmp(s, "F2@", 3)) k = 2; else if (!strncmp(s, "F5@", 3)) k = 5;
-        else if (!strncmp(s, "ESC@", 4)) { k = 1; l = 4; } else return -1;
+        else if (!strncmp(s, "ESC@", 4)) { k = 1; l = 4; }
+        else if (!strncmp(s, "SKIP@", 5)) { k = 3; l = 5; } else return -1;
         char *e;
         g_keys[g_nkeys].tick = strtol(s + l, &e, 10);
         if (e == s + l) return -1;
@@ -153,7 +156,9 @@ static int fkeys(Chain *c, long tick, uint32_t plat)
 {
     int j = 0;
     for (int i = 0; i < g_nkeys; i++)
-        if (g_keys[i].tick == tick) plat |= g_keys[i].key == 1 ? 0 : g_keys[i].key == 2 ? PLAT_KEY_F2 : PLAT_KEY_F5;
+        if (g_keys[i].tick == tick)
+            plat |= g_keys[i].key == 1 ? 0 : g_keys[i].key == 2 ? PLAT_KEY_F2 : g_keys[i].key == 3 ? PLAT_KEY_SKIP : PLAT_KEY_F5;
+    if (plat & PLAT_KEY_SKIP) j |= chain_skip_scene(c);
     if (plat & PLAT_KEY_F5) j |= chain_restart_level(c);
     if (plat & PLAT_KEY_F2) j |= chain_to_hub(c);
     return j;
@@ -391,6 +396,8 @@ static int play_tick(Player *p)
     if (plat_skip_requested() || esc_key(p->frame_no)) {
         if (chain_skip(c) == 2) return 1;
     }
+    if (g_skip_req) { g_skip_req = 0; pk |= PLAT_KEY_SKIP; }
+    g_can_skip = chain_can_skip(c);
     fkeys(c, p->frame_no, pk);
     if (!p->ended && chain_fill(c, AHEAD, sink_audio, &p->sink) != 0) { p->rc = 1; return 1; }
     if (p->max_frames && p->frame_no >= p->max_frames) return 1;   /* --count: stop right there */
@@ -825,7 +832,7 @@ static void usage(void)
         "  --save-point N     set the pilot's SavePoint before starting\n"
         "  --hub-between-levels  a finished level returns to the hub (default: next level, as the original)\n"
         "  --stop-level STEM  stop when the chain enters file STEM (e.g. LEVEL02)\n"
-        "  --keys LIST        headless key presses, e.g. \"F5@300,F2@900\" (tick numbers)\n"
+        "  --keys LIST        headless key presses, e.g. \"F5@300,F2@900,SKIP@40,ESC@60\" (ticks)\n"
         "  --demo             attract mode: start at LOGOS, bot + god, loop LEVEL01 back to LOGOS\n"
         "                     (windowed: any key or click quits; headless: see --demo-loops)\n"
         "  --demo-loops N     headless demo: stop after N passes back to LOGOS (default 1)\n"

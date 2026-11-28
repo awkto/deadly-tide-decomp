@@ -93,6 +93,11 @@ int chain_skip(Chain *c);
 /* F5 (0x414310): restart the current level from segment 0; on the frontier level SavePoint is
  * cleared. F2 (0x4143a0): back to the hub LEVEL00 (ignored in the hub). Both rate limited like
  * ESC. Return 1 when the chain jumped (drop queued audio), else 0. */
+/* Skip (Enter / pad Y / the web's Skip button; not in the original): end the cinematic on screen and go on
+ * to what follows, as if it had played out. Only intro films and non-interactive video segments; returns 1
+ * when the chain jumped (drop queued audio), else 0. */
+int chain_skip_scene(Chain *c);
+int chain_can_skip(const Chain *c);   /* chain_skip_scene would act now */
 int chain_restart_level(Chain *c);
 int chain_to_hub(Chain *c);
 

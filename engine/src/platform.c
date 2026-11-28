@@ -290,6 +290,7 @@ int plat_quit_requested(void)
             g_pad_active = 1; g_any_input = 1;
             if (ev.gbutton.button == SDL_GAMEPAD_BUTTON_START) g_skip = 1;
             if (ev.gbutton.button == SDL_GAMEPAD_BUTTON_BACK) g_keys |= PLAT_KEY_F2;
+            if (ev.gbutton.button == SDL_GAMEPAD_BUTTON_NORTH) g_keys |= PLAT_KEY_SKIP;
             if (ev.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_UP) g_mkeys |= PLAT_MK_UP;
             if (ev.gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_DOWN) g_mkeys |= PLAT_MK_DOWN;
         }
@@ -331,6 +332,8 @@ int plat_quit_requested(void)
             g_keys |= PLAT_KEY_PAUSE;
         if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_F4 && !ev.key.repeat) g_keys |= PLAT_KEY_F4;
         if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_F12 && !ev.key.repeat) g_keys |= PLAT_KEY_F12;
+        if (ev.type == SDL_EVENT_KEY_DOWN && (ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) && !ev.key.repeat)
+            g_keys |= PLAT_KEY_SKIP;
         if (ev.type == SDL_EVENT_WINDOW_FOCUS_LOST) g_keys |= PLAT_KEY_PAUSE;
     }
     return quit;

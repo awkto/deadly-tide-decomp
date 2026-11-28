@@ -45,10 +45,10 @@
  <label>Segment: <select id="seg"></select></label>
  <button id="play" disabled>Play</button>
 </div>
-<div id="bar"><span id="status">Playing</span> &nbsp; <button id="fs" title="Fullscreen (or press F11 in the browser)">Fullscreen</button> <small>(F11 also works)</small></div>
+<div id="bar"><span id="status">Playing</span> &nbsp; <button id="skip" title="Skip the cinematic (Enter)" hidden>Skip &#9197;</button> <button id="fs" title="Fullscreen (or press F11 in the browser)">Fullscreen</button> <small>(F11 also works; hold Esc to leave)</small></div>
 <div id="err"></div>
 <div id="stage"><canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas></div>
-<div id="help">Mouse: aim and fire &middot; Space: ACT &middot; Esc: skip &middot; F2: hub &middot; Q: quit &middot; gamepad supported</div>
+<div id="help">Mouse: aim and fire &middot; Space: ACT &middot; Enter: skip cinematic &middot; Esc: original skip / hub &middot; F2: hub &middot; Q: quit &middot; gamepad supported</div>
 <div id="log"></div>
 <script>
 const $ = id => document.getElementById(id);
@@ -99,7 +99,16 @@ function fit() {
 }
 window.addEventListener('resize', fit);
 document.addEventListener('fullscreenchange', () => { fit(); canvas.focus(); });
-$('fs').onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else canvas.requestFullscreen().catch(e => log('fullscreen: ' + e.message)); canvas.focus(); };
+$('fs').onclick = () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else canvas.requestFullscreen().then(() => {
+    // Chrome: let Esc reach the game in fullscreen (hold Esc to leave)
+    if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(['Escape']).catch(() => {});
+  }).catch(e => log('fullscreen: ' + e.message));
+  canvas.focus();
+};
+$('skip').onclick = () => { if (window.Module && Module._dt_skip) Module._dt_skip(); canvas.focus(); };
+setInterval(() => { const b = $('skip'); const on = !!(window.Module && Module._dt_can_skip && document.body.classList.contains('playing') && Module._dt_can_skip()); if (b.hidden === on) b.hidden = !on; }, 250);
 
 // ---- remembered start settings ----
 const PREF = 'dt_web_prefs';

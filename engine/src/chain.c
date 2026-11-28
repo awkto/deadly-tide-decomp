@@ -67,7 +67,7 @@ struct Chain {
     struct { int16_t actor, x, y, w, h; } bt_next[FG_MAX_RECS];
     int      bt_pose0[3], bt_pose1[3];   /* free-look: pose drawn, pose of the next tick */
     FgBlock  bt_tmp[L96_FRAMES_PER_GROUP], bt_lerp;
-    long ticks, last_esc;
+    long ticks, last_esc, last_skip;
     int  jumped;
     int  groups_shown;             /* groups fully shown since the last ring drop (audio flush) */
     int  shown_gi, shown_vf;       /* group / tick of the frame chain_step handled last */
@@ -213,6 +213,7 @@ Chain *chain_open(const ChainOpts *o)
     }
     c->pre[1] = c->pre[0] + (size_t)FL_NTILES * FL_TILE_SLOT;
     c->last_esc = -ESC_TICKS;
+    c->last_skip = -100;
     c->gs = scene_default_state();
     scene_srand(o->seed);
     stem_of(o->level, c->start_stem);
@@ -912,6 +913,58 @@ int chain_skip(Chain *c)
     } else {
         set_exit(c, t);
     }
+    return 1;
+}
+
+/* Skip (not in the original): end the cinematic on screen as if it had played out. The intro films hop
+ * to the next film like Esc; in a level, a non-interactive video segment (type 0) is cut short and the
+ * chain goes on to the segment it would have reached at its end. A video segment that carries the
+ * free-look tiles of the next one has its remaining groups read for the tiles first. */
+#define SKIP_TICKS 8
+static int is_film(const Chain *c) { return !strcmp(c->stem, "LOGOS") || !strcmp(c->stem, "INTRO") || !strcmp(c->stem, "INTROB"); }
+
+int chain_can_skip(const Chain *c)
+{
+    if (c->ended) return 0;
+    if (is_film(c)) return 1;
+    int seg = c->disp_seg;
+    if (seg < 0 || seg >= c->sc.n_segments || c->sc.seg[seg].type != SEG_VIDEO) return 0;
+    return !(c->o.game && game_branch_pending(c->o.game));
+}
+
+int chain_skip_scene(Chain *c)
+{
+    if (!chain_can_skip(c) || c->ticks - c->last_skip < SKIP_TICKS) return 0;
+    if (is_film(c)) {
+        c->last_skip = c->ticks;
+        return chain_skip(c) == 1;
+    }
+    int seg = c->disp_seg;
+    c->last_skip = c->ticks;
+    if (c->o.verbose) fprintf(stderr, "skip: %s:%d\n", c->stem, seg);
+    if (c->read_done || c->pending) {
+        /* the reader already left the file (level end): show what follows right away */
+        drop_ring(c);
+        c->jumped = 1;
+        return 1;
+    }
+    drop_ring(c);
+    c->jumped = 1;
+    if (c->rseg == seg) {
+        const L96Segment *sg = &c->f.segments[seg];
+        if (c->accumulate)
+            for (; c->rk < sg->count; c->rk++) {
+                L96Group g;
+                memset(&g, 0, sizeof g);
+                if (l96_read_group(&c->f, seg, c->rk, &g) != 0) break;
+                collect_tiles(c, sg->count, c->rk, &g);
+                l96_group_free(&g);
+            }
+        c->rk = sg->count;          /* chain_fill resolves the successor next */
+    } else {
+        start_read(c, c->rseg);     /* the reader was already in the next segment: start it over */
+    }
+    c->disp_seg = -1;
     return 1;
 }
 

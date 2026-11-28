@@ -128,6 +128,12 @@ EMSCRIPTEN_KEEPALIVE
 unsigned dt_smooth_stat(int i) { return i == 6 ? g_between : smooth_stat(i); }   /* 6: in-between scenes shown */
 
 EMSCRIPTEN_KEEPALIVE
+void dt_skip(void) { g_skip_req = 1; }   /* the page's Skip button: as Enter */
+
+EMSCRIPTEN_KEEPALIVE
+int dt_can_skip(void) { return g_can_skip; }
+
+EMSCRIPTEN_KEEPALIVE
 unsigned dt_frames(void) { return g_presented; }
 
 /* Display-rate presents (scene + UI layer redraws), for measuring. */

@@ -40,6 +40,9 @@ void   plat_audio_clear(void);   /* drop everything queued (branch / skip) */
 /* Input. Mouse position in frame coordinates (0..w-1 x 0..h-1 of the last presented frame,
  * clamped); buttons bit 0 left, bit 1 right, bit 2 middle. Returns 0 when there is no pointer. */
 int  plat_mouse(int *x, int *y, uint32_t *buttons);
+/* Mouse buttons pressed since the last call (same bits as plat_mouse), counting only presses at most
+ * max_age_ms old; clears them. Lets the 15 Hz input poll see a click that was released before it ran. */
+uint32_t plat_take_presses(unsigned max_age_ms);
 /* First joystick, if any: axes -32768..32767, buttons bits 0..2 = buttons 1..3. 0 = none. */
 int  plat_joystick(int *x, int *y, uint32_t *buttons);
 /* First SDL_Gamepad, if one is connected AND has taken over from the mouse (stick moved past the

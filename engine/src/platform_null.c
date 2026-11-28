@@ -47,6 +47,7 @@ void plat_set_fullscreen(int on) { (void)on; }
 int  plat_mouse(int *x, int *y, uint32_t *buttons) { (void)x; (void)y; (void)buttons; return 0; }
 int  plat_joystick(int *x, int *y, uint32_t *buttons) { (void)x; (void)y; (void)buttons; return 0; }
 int  plat_act_requested(void) { return 0; }
+uint32_t plat_take_presses(unsigned max_age_ms) { (void)max_age_ms; return 0; }
 int  plat_any_input(void) { return 0; }
 void plat_sfx_play(const uint8_t *pcm_u8_mono, size_t n, int vol, int pan)
 {

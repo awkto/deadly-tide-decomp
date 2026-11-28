@@ -92,6 +92,7 @@ struct Game {
     int       msg_id, msg_dur, msg_on, msg_off, msg_on_cnt, msg_off_cnt, msg_showing;
     int       ammo_frame;
     int       flash, shake;
+    int       shot_new;   /* a shot was fired since the last game_frame_post (game_draw_shot_preview) */
     int       branch_req;
     int       death_latch, dead, death_timer, latched_prev;
 
@@ -697,6 +698,7 @@ static void sfx_overheat(Game *g, int ok) { sfx(g, g->rec[ok ? 0x50 : 0x4f], 0, 
 static void shoot(Game *g, FgBlock *b, int n, int gp)
 {
     sfx(g, g->rec[0x10], 0, -80);
+    g->shot_new = 1;
     g->shots_fired++;
     g->st.shots++;
     g->aim_x = g->xhair_x; g->aim_y = g->xhair_y;
@@ -1067,8 +1069,8 @@ static void draw_act(const Game *g, uint32_t *dst)
     }
 }
 
-/* Hud_DrawGunFlash 0x416610 (§5.4). */
-static void draw_gun_flash(const Game *g, uint32_t *dst)
+/* Hud_DrawGunFlash 0x416610 (§5.4). newest: only the shot fired last (stage 0), see game_draw_shot_preview. */
+static void draw_gun_flash_ex(const Game *g, uint32_t *dst, int newest)
 {
     if (!g->shot_hist) return;
     const SprSet *s = set_get(g, 3, g->rec[0x59]);
@@ -1081,7 +1083,7 @@ static void draw_gun_flash(const Game *g, uint32_t *dst)
     default: ox = 0; oy = 180; two = 1; thick = 0; break;
     }
     long sn1 = s->step[n - 1] ? s->step[n - 1] : 1, sn = s->step[n] ? s->step[n] : 1;
-    for (int k = 0; k < n; k++) {
+    for (int k = 0; k < (newest ? 1 : n); k++) {
         if (!(g->shot_hist & (1u << (n - k - 1)))) continue;
         int slot = g->shot_idx - k;
         if (slot < 0) slot += n;
@@ -1099,6 +1101,15 @@ static void draw_gun_flash(const Game *g, uint32_t *dst)
             }
         }
     }
+}
+
+static void draw_gun_flash(const Game *g, uint32_t *dst) { draw_gun_flash_ex(g, dst, 0); }
+
+int game_draw_shot_preview(const Game *g, uint32_t *dst)
+{
+    if (!g->loaded || !g->shot_new) return 0;
+    if (dst) draw_gun_flash_ex(g, dst, 1);
+    return 1;
 }
 
 /* Clip a screen segment to the frame (Liang-Barsky) and draw it. */
@@ -1364,6 +1375,7 @@ static void sfx_player_death(Game *g)
 int game_frame_post(Game *g, FgBlock *b, const uint8_t *hdr, uint32_t *frame, int drawn, const GameLayers *lay)
 {
     if (!g->loaded || !g->have_seg) return 0;
+    g->shot_new = 0;
     g->lay_scene = lay ? lay->scene : NULL; g->lay_ovl = lay ? lay->ovl : NULL;
     g->lay_split = 0;
     uint32_t flags = hdr ? rd32(hdr + 0x20) : 0;

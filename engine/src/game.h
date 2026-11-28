@@ -85,6 +85,10 @@ int game_frame_post(Game *g, FgBlock *objs, const uint8_t *hdr, uint32_t *frame,
 /* Draw the crosshair frame of the last tick centred on top-down (x, y) into an alpha overlay
  * (cosmetic: lets the presenter move it at display rate). No-op when no crosshair was shown. */
 void game_draw_crosshair_at(const Game *g, uint32_t *ovl, int x, int y);
+/* A shot fired after the last tick's picture was drawn shows its gun flash only on the next tick
+ * (Player_Update runs after Hud_Draw). Cosmetic: draw that flash (the next tick's stage 0) into a scene
+ * now, so the shot shows at once. Returns 1 when there is one (dst NULL: only ask). */
+int game_draw_shot_preview(const Game *g, uint32_t *dst);
 
 /* Type-6 Player_Update (0x410740 case 6) pieces; the chain runs the camera and the pick between
  * them. poll: Input_Poll (crosshair + buttons). fire: Weapon_Fire, when no pick is pending. */

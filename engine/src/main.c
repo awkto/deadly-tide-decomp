@@ -51,6 +51,9 @@ static void input_mouse(void *ud, const Game *g, const FgBlock *objs, InputState
 {
     (void)ud; (void)g; (void)objs;
     aim_read(io);
+    /* A click shorter than a tick (66 ms) can fall between two polls: count it as held. Presses older
+     * than a tick and a bit (a click during a film, on a menu or to resume) are dropped. */
+    io->buttons |= plat_take_presses(100);
     if (plat_act_requested()) io->act = 1;
 }
 
@@ -265,6 +268,7 @@ static void draw_pause(const Player *p)
  * 15 Hz tick. */
 static unsigned g_presents;   /* plat_present_layers calls (dt_presents() on the web) */
 static unsigned g_between;    /* in-between scenes presented (--smooth) */
+static unsigned g_previews;   /* presents that showed a shot's gun flash early (game_draw_shot_preview) */
 static void present_game(Player *p, int fresh, const uint32_t *scene)
 {
     static uint32_t ov[CHAIN_W * CHAIN_H];
@@ -282,7 +286,16 @@ static void present_game(Player *p, int fresh, const uint32_t *scene)
         }
         game_draw_crosshair_at(p->game, ov, x, y);
     }
-    plat_present_layers(scene ? scene : fresh ? chain_scene(p->c) : NULL, ov, CHAIN_W, CHAIN_H);
+    const uint32_t *sc = scene ? scene : fresh ? chain_scene(p->c) : NULL;
+    if (sc && p->game && g_live_aim && game_draw_shot_preview(p->game, NULL)) {
+        /* the shot the last tick fired: its gun flash now, not a tick later */
+        static uint32_t pv[CHAIN_W * CHAIN_H];
+        if (sc != pv) memcpy(pv, sc, sizeof pv);
+        game_draw_shot_preview(p->game, pv);
+        sc = pv;
+        g_previews++;
+    }
+    plat_present_layers(sc, ov, CHAIN_W, CHAIN_H);
     p->have_scene = 1;
     p->last_present_ms = plat_time_ms();
     g_presents++;

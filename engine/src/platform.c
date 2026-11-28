@@ -36,6 +36,7 @@ static int              g_closed, g_vol = 255;
 static char             g_text[64];
 static unsigned         g_mkeys;
 static int              g_mpress, g_mrel, g_mdown;
+static uint64_t         g_btn_at[3];    /* plat_time_ms of the last left / right / middle press (plat_take_presses) */
 
 /* SFX mixer: a second stream on the same device, filled on demand from a few voices. */
 #define N_VOICES 16
@@ -313,6 +314,11 @@ int plat_quit_requested(void)
         }
         if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_BACKSPACE) g_mkeys |= PLAT_MK_BACKSPACE; /* repeats too */
         if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT) { g_mpress = 1; g_mdown = 1; }
+        if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+            int i = ev.button.button == SDL_BUTTON_LEFT ? 0 : ev.button.button == SDL_BUTTON_RIGHT ? 1
+                  : ev.button.button == SDL_BUTTON_MIDDLE ? 2 : -1;
+            if (i >= 0) g_btn_at[i] = plat_time_ms() | 1;
+        }
         if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP && ev.button.button == SDL_BUTTON_LEFT) { g_mrel = 1; g_mdown = 0; }
         if ((ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) || ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
             g_any_input = 1;
@@ -364,6 +370,17 @@ int plat_any_input(void)
     int a = g_any_input;
     g_any_input = 0;
     return a;
+}
+
+uint32_t plat_take_presses(unsigned max_age_ms)
+{
+    uint32_t b = 0;
+    uint64_t now = plat_time_ms();
+    for (int i = 0; i < 3; i++) {
+        if (g_btn_at[i] && now - g_btn_at[i] <= max_age_ms) b |= 1u << i;
+        g_btn_at[i] = 0;
+    }
+    return b;
 }
 
 int plat_mouse(int *x, int *y, uint32_t *buttons)

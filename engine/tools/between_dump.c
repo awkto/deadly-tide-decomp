@@ -3,7 +3,7 @@
  * pack needed): the background stands still and only the sprites move.
  *
  *   between_dump DATADIR LEVEL FROM_SEG TICKS OUTDIR [SUB] [LOOK_SCRIPT|-] [spray]
- * spray: combat on, fire held at the centre (god mode): the gun's tracers move too (game_draw_tracers).
+ * spray: combat on, fire held at the centre (god mode): combat effects move too (game_draw_effects).
  * writes OUTDIR/TTTTT_J.ppm (J = 0 the tick, 1..SUB the in-betweens) and prints one line per tick. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,18 +58,30 @@ int main(int argc, char **argv)
         ChainVideoTick vt;
         chain_video_tick(c, &vt);
         if (vt.valid) memcpy(bg, vt.video, sizeof bg);
-        int tracers = g && game_tracers_active(g);
+        int tracers = g && game_effects_active(g);
         for (int j = 1; j <= sub && (kind || tracers); j++) {
             double ft = (double)j / (sub + 1);
             if (!kind || !chain_draw_between(c, ft, vt.valid ? bg : NULL, out)) {
                 if (!tracers) break;
-                memcpy(out, game_scene_noflash(g), sizeof out);
+                memcpy(out, game_scene_base(g), sizeof out);
             }
-            if (tracers) game_draw_tracers(g, out, ft);
+            if (g && game_scene_base(g)) game_draw_effects(g, out, ft);
             snprintf(path, sizeof path, "%s/%05d_%d.ppm", argv[5], t, j);
             ppm(path, out);
         }
-        printf("%d %s:%d kind %d\n", t, chain_level(c), chain_segment(c), kind);
+        int t0diff = -1;   /* spray: pixels where base + effects at t = 0 differ from the tick's scene */
+        if (g && game_scene_base(g)) {
+            memcpy(out, game_scene_base(g), sizeof out);
+            game_draw_effects(g, out, 0);
+            const uint32_t *sc = chain_scene(c);
+            t0diff = 0;
+            for (int q = 0; q < CHAIN_W * CHAIN_H; q++) t0diff += ((out[q] ^ sc[q]) & 0xFFFFFFu) != 0;
+            if (t0diff) {
+                snprintf(path, sizeof path, "%s/%05d_t0.ppm", argv[5], t);
+                ppm(path, out);
+            }
+        }
+        printf("%d %s:%d kind %d t0diff %d\n", t, chain_level(c), chain_segment(c), kind, t0diff);
     }
     fprintf(stderr, "ticks with a picture: %d none, %d video, %d free-look\n", nb[0], nb[1], nb[2]);
     chain_close(c);

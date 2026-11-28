@@ -747,9 +747,9 @@ int chain_draw_between(Chain *c, double t, const uint32_t *bg, uint32_t *out)
         fl_frame(fl, &c->spr, &c->bt_lerp, out, 2);
         fl->yaw = y; fl->pitch = p; fl->roll = r;
     } else return 0;
-    /* What the combat layer drew this tick (streaks, flash, shake) stays as the tick had it; the gun flash
-     * is left out (the caller draws it moving, game_draw_tracers). */
-    const uint32_t *sc = c->o.game && game_scene_noflash(c->o.game) ? game_scene_noflash(c->o.game) : c->scene;
+    /* What the combat layer drew this tick stays as the tick had it, except what the caller redraws moving
+     * (game_scene_base leaves out ACT, gun flash, enemy shots, tint and shake: game_draw_effects). */
+    const uint32_t *sc = c->o.game && game_scene_base(c->o.game) ? game_scene_base(c->o.game) : c->scene;
     for (int q = 0; q < CHAIN_W * CHAIN_H; q++)
         out[q] = ((sc[q] ^ c->bare[q]) & 0xFFFFFFu) ? sc[q] : ((out[q] & 0xFFFFFFu) | (sc[q] & 0xFF000000u));
     return 1;

@@ -209,7 +209,7 @@ typedef struct {
     int sm_n, sm_j;            /* in-betweens ready after the shown tick, the one on screen (0 = the tick) */
     int sm_kind;               /* chain_between_kind of the shown tick (NONE when nothing to draw) */
     double sm_ph;              /* phase of the last moving redraw (0..1 of a tick) */
-    int sm_tracers;            /* the gun's tracers move until the next tick (game_draw_tracers) */
+    int sm_tracers;            /* combat effects move until the next tick (game_draw_effects) */
     uint64_t sm_shown_ms;      /* wall time the shown tick reached the screen */
     uint64_t last_present_ms, start_ms;
 } Player;
@@ -294,19 +294,19 @@ static void present_game(Player *p, int fresh, const uint32_t *scene)
 }
 
 /* The scene to show a fraction t (0..1) of a tick after the shown one (--smooth): the in-between
- * (kind VIDEO: background bg at fraction tb), else the tick's scene, with the gun flash's tracers drawn
- * at t (game_draw_tracers). NULL: show the tick's scene as it is. */
+ * (kind VIDEO: background bg at fraction tb), else the tick's scene, with the combat effects drawn at t
+ * (game_draw_effects: ACT, tracers, enemy shots, tint, shake). NULL: show the tick's scene as it is. */
 static const uint32_t *scene_at(Player *p, double tb, const uint32_t *bg, double t)
 {
     static uint32_t buf[CHAIN_W * CHAIN_H];
-    int tracers = p->game && game_tracers_active(p->game);
+    const uint32_t *base = p->game ? game_scene_base(p->game) : NULL;
     int between = p->sm_kind != CHAIN_BETWEEN_NONE && (tb > 0 || p->sm_kind == CHAIN_BETWEEN_FREELOOK) &&
                   chain_draw_between(p->c, tb, bg, buf);
     if (!between) {
-        if (!tracers) return NULL;
-        memcpy(buf, game_scene_noflash(p->game), sizeof buf);
+        if (!base || !game_effects_active(p->game)) return NULL;
+        memcpy(buf, base, sizeof buf);
     }
-    if (tracers) game_draw_tracers(p->game, buf, t);
+    if (base) game_draw_effects(p->game, buf, t);
     return buf;
 }
 
@@ -422,7 +422,7 @@ static int play_tick(Player *p)
     }
     if (shown) {
         p->sm_n = 0; p->sm_j = 0; p->sm_ph = 0; p->sm_kind = CHAIN_BETWEEN_NONE;
-        p->sm_tracers = g_smooth && p->pace && p->game && game_tracers_active(p->game);
+        p->sm_tracers = g_smooth && p->pace && p->game && game_effects_active(p->game);
         present_game(p, 1, p->sm_tracers ? scene_at(p, 0, NULL, 0) : NULL); g_presented++;
         p->sm_shown_ms = plat_time_ms();
         if (p->sm && p->pace) {   /* after the present: decoding the in-betweens must not delay the tick */

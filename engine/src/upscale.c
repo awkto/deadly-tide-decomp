@@ -46,3 +46,18 @@ void upscale2x_catmull(const uint32_t *src, int w, int h, uint32_t *dst, uint32_
         }
     }
 }
+
+void upscale_scale2x(const uint32_t *src, int w, int h, int stride, uint32_t *dst)
+{
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            uint32_t p = src[y * stride + x];
+            uint32_t a = y > 0 ? src[(y - 1) * stride + x] : p, d = y < h - 1 ? src[(y + 1) * stride + x] : p;
+            uint32_t c = x > 0 ? src[y * stride + x - 1] : p, b = x < w - 1 ? src[y * stride + x + 1] : p;
+            uint32_t *o = dst + (size_t)(2 * y) * (size_t)(2 * w) + 2 * x;
+            o[0] = c == a && c != d && a != b ? a : p;
+            o[1] = a == b && a != c && b != d ? b : p;
+            o[2 * w] = d == c && d != b && c != a ? c : p;
+            o[2 * w + 1] = b == d && b != a && d != c ? d : p;
+        }
+}

@@ -157,8 +157,9 @@ void hud_draw(Vg *g, const HudView *v)
     const HudState *hs = v->hs;
     if (hs && v->mode != GAME_HUD_PIXEL) {
         for (int i = 0; i < hs->n_br; i++) {
-            float x0 = ((float)hs->br[i].x0 + v->br_dx) * VG_DESIGN, y0 = ((float)hs->br[i].y0 + v->br_dy) * VG_DESIGN;
-            float x1 = ((float)hs->br[i].x1 + 1 + v->br_dx) * VG_DESIGN, y1 = ((float)hs->br[i].y1 + 1 + v->br_dy) * VG_DESIGN;
+            float ox = v->br_off ? v->br_off[2 * i] : 0, oy = v->br_off ? v->br_off[2 * i + 1] : 0;
+            float x0 = ((float)hs->br[i].x0 + ox) * VG_DESIGN, y0 = ((float)hs->br[i].y0 + oy) * VG_DESIGN;
+            float x1 = ((float)hs->br[i].x1 + 1 + ox) * VG_DESIGN, y1 = ((float)hs->br[i].y1 + 1 + oy) * VG_DESIGN;
             if (v->mode == GAME_HUD_ALT) alt_bracket(g, x0, y0, x1, y1, hs->br[i].on);
             else corners(g, x0, y0, x1, y1, 10, 2.5f, A(hs->br[i].on ? 0xff6a3du : C_FRAME, 1));
         }

@@ -36,6 +36,10 @@ void plat_set_hud(const void *verts, int nv, const int *ix, int ni, const uint8_
     (void)verts; (void)nv; (void)ix; (void)ni; (void)atlas; (void)atlas_gen;
 }
 float plat_hud_scale(void) { return 1.0f; }
+void plat_set_hud_image(const uint32_t *argb, int w, int h, unsigned gen, float x, float y, float dw, float dh)
+{
+    (void)argb; (void)w; (void)h; (void)gen; (void)x; (void)y; (void)dw; (void)dh;
+}
 
 void plat_present_layers(const uint32_t *scene, const uint32_t *ovl, int w, int h)
 {

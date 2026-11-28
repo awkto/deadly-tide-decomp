@@ -12,5 +12,7 @@
 
 /* src: w x h XRGB8888. dst: 2w x 2h. tmp: scratch of 2w x h pixels. The alpha byte is dropped. */
 void upscale2x_catmull(const uint32_t *src, int w, int h, uint32_t *dst, uint32_t *tmp);
+/* Scale2x (EPX) of a w x h image with row stride `stride` into dst (2w x 2h): keeps pixel-art edges sharp. */
+void upscale_scale2x(const uint32_t *src, int w, int h, int stride, uint32_t *dst);
 
 #endif

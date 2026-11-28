@@ -78,6 +78,9 @@ void chain_video_tick(const Chain *c, ChainVideoTick *t);
 enum { CHAIN_BETWEEN_NONE, CHAIN_BETWEEN_VIDEO, CHAIN_BETWEEN_FREELOOK };
 int chain_between_kind(const Chain *c);
 int chain_draw_between(Chain *c, double t, const uint32_t *bg, uint32_t *out);
+/* How far the sprite of `actor` (free-look: anything, by the camera turn) has moved on screen at fraction t
+ * of the way to the next tick, top-down frame pixels; for target brackets. 0 when it stays. */
+int chain_between_offset(const Chain *c, int actor, double t, float *dx, float *dy);
 
 const uint32_t *chain_frame(const Chain *c);   /* CHAIN_W x CHAIN_H XRGB8888, the full composite */
 /* The same picture as two layers (valid once a tick had a picture): the scene (video + in-world

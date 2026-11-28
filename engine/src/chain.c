@@ -706,27 +706,61 @@ static int lerp_i(int a, int b, double t) { return a + (int)lround((b - a) * t);
 /* The tick's records moved a fraction t of the way to their place on the next tick. A record moves
  * when its actor appears exactly once on both ticks and the step is small (no respawn / cut); in
  * the free-look strip it must also stay on its tile. The sprite image stays the tick's. */
+/* Where record i of the tick is a fraction t of the way to the next tick (see lerp_block). 0: it stays. */
+static int lerp_rec(const Chain *c, int i, double t, int freelook, int *nx, int *ny)
+{
+    const FgRecord *r = &c->bt_cur.rec[i];
+    if (c->bt_nnext < 0 || r->actor < 0 || r->kind == OBJ_OVERLAY || ((r->kind & OBJ_RAIL) && freelook)) return 0;
+    int m = -1, dup = 0;
+    for (int k = 0; k < c->bt_nnext; k++)
+        if (c->bt_next[k].actor == r->actor) { dup |= m >= 0; m = k; }
+    for (int k = 0; k < c->bt_cur.count && !dup; k++)
+        if (k != i && c->bt_cur.rec[k].actor == r->actor) dup = 1;
+    if (m < 0 || dup) return 0;
+    int cx0 = 2 * r->x + r->w, cy0 = 2 * r->y + r->h;          /* centres, doubled */
+    int cx1 = 2 * c->bt_next[m].x + c->bt_next[m].w, cy1 = 2 * c->bt_next[m].y + c->bt_next[m].h;
+    if (abs(cx1 - cx0) > 2 * 48 || abs(cy1 - cy0) > 2 * 48) return 0;
+    if (freelook && (r->kind & OBJ_ENEMY) && (cy0 / (2 * FL_TILE) != cy1 / (2 * FL_TILE))) return 0;
+    *nx = (lerp_i(cx0, cx1, t) - r->w) / 2;
+    *ny = (lerp_i(cy0, cy1, t) - r->h) / 2;
+    return 1;
+}
+
+/* The tick's records moved a fraction t of the way to their place on the next tick. A record moves
+ * when its actor appears exactly once on both ticks and the step is small (no respawn / cut); in
+ * the free-look strip it must also stay on its tile. The sprite image stays the tick's. */
 static void lerp_block(Chain *c, double t, int freelook)
 {
     FgBlock *o = &c->bt_lerp;
     *o = c->bt_cur;
-    if (c->bt_nnext < 0) return;
     for (int i = 0; i < o->count; i++) {
-        FgRecord *r = &o->rec[i];
-        if (r->actor < 0 || r->kind == OBJ_OVERLAY || ((r->kind & OBJ_RAIL) && freelook)) continue;
-        int m = -1, dup = 0;
-        for (int k = 0; k < c->bt_nnext; k++)
-            if (c->bt_next[k].actor == r->actor) { dup |= m >= 0; m = k; }
-        for (int k = 0; k < o->count && !dup; k++)
-            if (k != i && o->rec[k].actor == r->actor) dup = 1;
-        if (m < 0 || dup) continue;
-        int cx0 = 2 * r->x + r->w, cy0 = 2 * r->y + r->h;          /* centres, doubled */
-        int cx1 = 2 * c->bt_next[m].x + c->bt_next[m].w, cy1 = 2 * c->bt_next[m].y + c->bt_next[m].h;
-        if (abs(cx1 - cx0) > 2 * 48 || abs(cy1 - cy0) > 2 * 48) continue;
-        if (freelook && (r->kind & OBJ_ENEMY) && (cy0 / (2 * FL_TILE) != cy1 / (2 * FL_TILE))) continue;
-        r->x = (int16_t)((lerp_i(cx0, cx1, t) - r->w) / 2);
-        r->y = (int16_t)((lerp_i(cy0, cy1, t) - r->h) / 2);
+        int x, y;
+        if (lerp_rec(c, i, t, freelook, &x, &y)) { o->rec[i].x = (int16_t)x; o->rec[i].y = (int16_t)y; }
     }
+}
+
+int chain_between_offset(const Chain *c, int actor, double t, float *dx, float *dy)
+{
+    *dx = *dy = 0;
+    if (t <= 0) return 0;
+    if (t > 1) t = 1;
+    if (c->bt_kind == CHAIN_BETWEEN_FREELOOK) {
+        /* the camera turn moves everything on screen (FreeLook as Enemy_Update's fl_sx / fl_sy) */
+        double k = (CHAIN_W / 2) / tan(c->fl.half_fov * 3.14159265358979323846 / 92160.0);
+        double ppu = k * 2 * 3.14159265358979323846 / FL_UNITS;
+        double dyaw = wrap_delta(c->bt_pose1[0] - c->bt_pose0[0]) * t, dpit = (c->bt_pose1[1] - c->bt_pose0[1]) * t;
+        *dx = (float)(-dyaw * ppu); *dy = (float)(dpit * ppu);
+        return 1;
+    }
+    if (c->bt_kind != CHAIN_BETWEEN_VIDEO) return 0;
+    for (int i = 0; i < c->bt_cur.count; i++) {
+        const FgRecord *r = &c->bt_cur.rec[i];
+        int x, y;
+        if (r->actor != actor || !lerp_rec(c, i, t, 0, &x, &y)) continue;
+        *dx = (float)(x - r->x); *dy = (float)(r->y - y);    /* records count y from the bottom */
+        return 1;
+    }
+    return 0;
 }
 
 int chain_draw_between(Chain *c, double t, const uint32_t *bg, uint32_t *out)

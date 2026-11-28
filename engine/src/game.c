@@ -94,6 +94,8 @@ struct Game {
     int       flash, shake;
     int       shot_new;   /* a shot was fired since the last game_frame_post */
     HudState  hud;        /* GameOpts.hud != PIXEL: what Hud_Draw would have drawn (game_hud) */
+    uint32_t  mon[W * H], mon_b[W * H];   /* kind-8 sprites drawn over black / white (HudState.mon) */
+    unsigned  mon_gen;
     /* Display-rate effects (game_draw_effects). The state the tick drew, before Weapon_Fire advanced it:
      * gun flash and ACT (pv_*), enemy shots (pvs_*: the ring before draw_streaks stepped it, the rail view
      * and an estimate of the next frame's view). */
@@ -1450,6 +1452,43 @@ static void draw_gauges1(Game *g, uint32_t *dst)
     if (b < s->count) draw_frame(g, &s->fr[b], off, 0, dst, 0);
 }
 
+/* New HUDs: the kind-8 sprites into their own ARGB layer. Drawn over black and over white: a pixel that
+ * comes out the same both times belongs to a sprite (black included, the monitors are black inside). */
+static void monitor_draw(Game *g, const FgBlock *b)
+{
+    HudState *hs = &g->hud;
+    int x0 = W, y0 = H, x1 = 0, y1 = 0;
+    for (int i = 0; b && i < b->count; i++) {
+        const FgRecord *r = &b->rec[i];
+        if (r->kind != OBJ_OVERLAY || !r->pixels) continue;
+        int top = H - r->y - r->h;
+        if (r->x < x0) x0 = r->x;
+        if (top < y0) y0 = top;
+        if (r->x + r->w > x1) x1 = r->x + r->w;
+        if (top + r->h > y1) y1 = top + r->h;
+    }
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > W) x1 = W;
+    if (y1 > H) y1 = H;
+    if (x1 <= x0 || y1 <= y0) return;
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++) { g->mon[y * W + x] = 0; g->mon_b[y * W + x] = 0xFFFFFFu; }
+    for (int i = 0; i < b->count; i++)
+        if (b->rec[i].kind == OBJ_OVERLAY) {
+            sprite_draw(g->spr, &b->rec[i], g->mon, W, H);
+            sprite_draw(g->spr, &b->rec[i], g->mon_b, W, H);
+        }
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++) {
+            uint32_t a = g->mon[y * W + x] & 0xFFFFFFu, c = g->mon_b[y * W + x] & 0xFFFFFFu;
+            g->mon[y * W + x] = a == c ? 0xFF000000u | a : 0;
+        }
+    hs->mon = g->mon; hs->mon_valid = 1;
+    hs->mon_x0 = x0; hs->mon_y0 = y0; hs->mon_x1 = x1; hs->mon_y1 = y1;
+    hs->mon_gen = ++g->mon_gen;
+}
+
 /* Hud_Draw 0x409e20. `dst` NULL: logic only (death check, regen, message state). */
 static void hud_draw(Game *g, FgBlock *b, int fire_allowed, uint32_t *dst)
 {
@@ -1467,8 +1506,10 @@ static void hud_draw(Game *g, FgBlock *b, int fire_allowed, uint32_t *dst)
             for (int q = 0; q < W * H; q++) g->nf_mask[q] = dst[q] != g->nf_pre[q];
             memcpy(g->nf_k8, dst, sizeof g->nf_k8);
         }
-        for (int i = 0; b && i < b->count; i++)     /* Obj_DrawStatic: kind 8 */
-            if (b->rec[i].kind == OBJ_OVERLAY) sprite_draw(g->spr, &b->rec[i], dst, W, H);
+        if (g->o.hud == GAME_HUD_PIXEL) {
+            for (int i = 0; b && i < b->count; i++)     /* Obj_DrawStatic: kind 8 */
+                if (b->rec[i].kind == OBJ_OVERLAY) sprite_draw(g->spr, &b->rec[i], dst, W, H);
+        } else monitor_draw(g, b);
         split_layers(g, dst);    /* everything from here on is UI */
         if (track) {
             memcpy(g->nf_scene, g->lay_scene, sizeof g->nf_scene);
@@ -1492,6 +1533,7 @@ static void hud_draw(Game *g, FgBlock *b, int fire_allowed, uint32_t *dst)
                     grown_box(r, c, &x0, &y0, &x1, &y1);
                     int k = g->hud.n_br++;
                     g->hud.br[k].x0 = x0; g->hud.br[k].y0 = y0; g->hud.br[k].x1 = x1; g->hud.br[k].y1 = y1; g->hud.br[k].on = in;
+                    g->hud.br[k].actor = r->actor;
                 }
             }
             if (in) on_target = 1;

@@ -261,8 +261,31 @@ float plat_hud_scale(void)
     return r.w / (float)g_lw;
 }
 
+static SDL_Texture *g_itex;
+static int          g_itex_w, g_itex_h, g_img_on;
+static unsigned     g_itex_gen;
+static SDL_FRect    g_img_dst;
+
+void plat_set_hud_image(const uint32_t *argb, int w, int h, unsigned gen, float x, float y, float dw, float dh)
+{
+    g_img_on = 0;
+    if (!g_ren || !argb || w <= 0 || h <= 0) return;
+    if (!g_itex || w != g_itex_w || h != g_itex_h) {
+        if (g_itex) SDL_DestroyTexture(g_itex);
+        g_itex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+        if (!g_itex) return;
+        SDL_SetTextureBlendMode(g_itex, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(g_itex, SDL_SCALEMODE_LINEAR);
+        g_itex_w = w; g_itex_h = h; g_itex_gen = gen - 1;
+    }
+    if (gen != g_itex_gen) { SDL_UpdateTexture(g_itex, NULL, argb, w * (int)sizeof(uint32_t)); g_itex_gen = gen; }
+    g_img_dst.x = x; g_img_dst.y = y; g_img_dst.w = dw; g_img_dst.h = dh;
+    g_img_on = 1;
+}
+
 static void draw_hud(void)
 {
+    if (g_img_on && g_itex) SDL_RenderTexture(g_ren, g_itex, NULL, &g_img_dst);
     if (!g_hnv || !g_hni || !g_atex) return;
     if (g_hnv > g_sv_cap) {
         SDL_Vertex *p = SDL_realloc(g_sv, (size_t)g_hnv * sizeof *p);

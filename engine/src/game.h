@@ -86,8 +86,14 @@ typedef struct {
     int on_target;           /* the crosshair is on a target (or, in a choice window, on a window) */
     int choice;              /* a free-look choice window is open */
     int n_br;
-    struct { int x0, y0, x1, y1, on; } br[HUD_MAX_BRACKETS];   /* target brackets; on = the crosshair is inside */
+    struct { int x0, y0, x1, y1, on, actor; } br[HUD_MAX_BRACKETS];   /* target brackets; on = the crosshair is inside */
     uint32_t hull_rgb, heat_rgb, heat_off_rgb, bracket_rgb;    /* the original's palette colours (0xRRGGBB) */
+    /* The level's own HUD sprites (Obj_DrawStatic, kind 8: the cockpit monitor, gauges), which the new HUDs
+     * show smoothed instead of in the scene: 320x200 ARGB (alpha 255 where drawn), box = their bounds
+     * (x1, y1 exclusive), valid = drawn this tick; gen changes whenever the picture did. */
+    const uint32_t *mon;
+    int mon_valid, mon_x0, mon_y0, mon_x1, mon_y1;
+    unsigned mon_gen;
 } HudState;
 const HudState *game_hud(const Game *g);
 void game_set_hud(Game *g, int mode);   /* switch GameOpts.hud while playing (from the next tick) */

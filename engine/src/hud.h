@@ -15,7 +15,7 @@ typedef struct {
     int             mode;        /* GAME_HUD_*; PIXEL draws only the skip hint */
     const HudState *hs;          /* NULL: no HUD this frame */
     float           aim_x, aim_y;/* crosshair, top-down 320x200 (live aim) */
-    float           br_dx, br_dy;/* reserved: bracket offset since the tick (0) */
+    const float    *br_off;      /* per bracket dx, dy since the tick (frame pixels), NULL none */
     int             skip_hint;   /* show "ENTER  SKIP" (a cinematic is on screen) */
     const char     *toast;       /* a short notice at the top centre, NULL none */
 } HudView;

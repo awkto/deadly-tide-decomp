@@ -20,6 +20,7 @@
 #include "chain.h"
 #include "smooth.h"
 #include "hud.h"
+#include "upscale.h"
 #include "vg.h"
 #include "game.h"
 #include "input.h"
@@ -44,6 +45,7 @@ static int g_live_aim;        /* the human aim (input_mouse) drives the game: th
 static int g_hud = -1;        /* --hud / dt_set_hud: GAME_HUD_*, -1 = default (Classic HD windowed, pixel headless) */
 static int g_hud_on;          /* the HUD mode of the running game */
 static SaveData *g_hud_save;  /* the pilot whose Hud setting applies (F6 stores it) */
+static double g_scene_t;      /* fraction of a tick the scene on screen is past its tick (in-betweens), 0 = the tick */
 static const char *g_toast;   /* a short notice drawn by the HUD (F6), until g_toast_ms */
 static uint64_t g_toast_ms;
 static int g_skip_req;        /* the web page's Skip button (dt_skip) */
@@ -276,6 +278,7 @@ static void draw_pause(const Player *p)
         overlay_line(ov, 184, "ANY KEY RESUMES", 0xFFC0C0C0u, 1);
     }
     plat_set_hud(NULL, 0, NULL, 0, NULL, 0);
+    plat_set_hud_image(NULL, 0, 0, 0, 0, 0, 0, 0);
     plat_present_layers(fb, ov, CHAIN_W, CHAIN_H);
 }
 
@@ -283,6 +286,25 @@ static void draw_pause(const Player *p)
  * the crosshair at the CURRENT aim. Purely cosmetic: the game's own aim, hit tests and RNG stay on the
  * 15 Hz tick. */
 static unsigned g_presents;   /* plat_present_layers calls (dt_presents() on the web) */
+
+/* New HUDs: the level's own HUD sprites (cockpit monitor, gauges) smoothed: Scale2x twice, then drawn at
+ * MON_SCALE of their size toward the nearest screen corner, filtered at the window's resolution. */
+#define MON_SCALE 0.75f
+static void monitor_present(const HudState *hs)
+{
+    static uint32_t a[4 * CHAIN_W * CHAIN_H], b[16 * CHAIN_W * CHAIN_H];
+    static unsigned done;
+    if (!hs || !hs->mon_valid) { plat_set_hud_image(NULL, 0, 0, 0, 0, 0, 0, 0); return; }
+    int x0 = hs->mon_x0, y0 = hs->mon_y0, w = hs->mon_x1 - x0, h = hs->mon_y1 - y0;
+    if (done != hs->mon_gen) {
+        upscale_scale2x(hs->mon + y0 * CHAIN_W + x0, w, h, CHAIN_W, a);
+        upscale_scale2x(a, 2 * w, 2 * h, 2 * w, b);
+        done = hs->mon_gen;
+    }
+    float ax = x0 + w / 2 < CHAIN_W / 2 ? 0.0f : (float)CHAIN_W, ay = y0 + h / 2 < CHAIN_H / 2 ? 0.0f : (float)CHAIN_H;
+    float fx0 = ax + ((float)x0 - ax) * MON_SCALE, fy0 = ay + ((float)y0 - ay) * MON_SCALE;
+    plat_set_hud_image(b, 4 * w, 4 * h, hs->mon_gen, fx0, fy0, (float)w * MON_SCALE, (float)h * MON_SCALE);
+}
 static unsigned g_between;    /* in-between scenes presented (--smooth) */
 static void present_game(Player *p, int fresh, const uint32_t *scene)
 {
@@ -313,8 +335,16 @@ static void present_game(Player *p, int fresh, const uint32_t *scene)
     hv.hs = p->game && g_hud_on != GAME_HUD_PIXEL ? game_hud(p->game) : NULL;
     hv.aim_x = (float)hx; hv.aim_y = (float)hy;
     hv.skip_hint = g_can_skip && !g_cx.demo;
+    static float br_off[2 * HUD_MAX_BRACKETS];
+    if (fresh && !scene) g_scene_t = 0;
+    if (hv.hs && hv.hs->n_br && g_scene_t > 0) {   /* brackets follow their enemy into the in-between */
+        for (int i = 0; i < hv.hs->n_br; i++)
+            chain_between_offset(p->c, hv.hs->br[i].actor, g_scene_t, &br_off[2 * i], &br_off[2 * i + 1]);
+        hv.br_off = br_off;
+    }
     hv.toast = g_toast && plat_time_ms() < g_toast_ms ? g_toast : NULL;
     hud_draw(&vg, &hv);
+    monitor_present(hv.hs);
     unsigned gen;
     const uint8_t *atlas = vg_atlas(&gen);
     plat_set_hud(vg.v, vg.nv, vg.ix, vg.ni, atlas, gen);
@@ -333,6 +363,7 @@ static const uint32_t *scene_at(Player *p, double tb, const uint32_t *bg, double
     const uint32_t *base = p->game ? game_scene_base(p->game) : NULL;
     int between = p->sm_kind != CHAIN_BETWEEN_NONE && (tb > 0 || p->sm_kind == CHAIN_BETWEEN_FREELOOK) &&
                   chain_draw_between(p->c, tb, bg, buf);
+    g_scene_t = between ? tb : 0;
     if (!between) {
         if (!base || !game_effects_active(p->game)) return NULL;
         memcpy(buf, base, sizeof buf);

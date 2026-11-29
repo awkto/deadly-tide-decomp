@@ -3,7 +3,7 @@
 Status: the renderer, texture source and camera are decoded and checked against the original.
 The prototype `tools/freelook.py` reproduces frames of a Wine recording of the original LEVEL00 hub,
 and the cut from LEVEL01 segment 5 into segment 6, at pixel level (§8).
-Addresses refer to `cd/cd1/DTPLAYER.EXE`. Names follow `ENGINE_MAP.md` / `decomp/symbols.tsv`.
+Addresses refer to the original `DTPLAYER.EXE` (CD 1). Names follow `ENGINE_MAP.md`.
 Confidence: **H** = read in code and confirmed by the prototype, **M** = read in code but not
 exercised, **L** = inferred.
 

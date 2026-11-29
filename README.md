@@ -1,121 +1,191 @@
-# deadly-tide-decomp
+# Deadly Tide, reimplemented
 
-Reverse engineering and clean reimplementation of **Deadly Tide** (Microsoft / Rainbow Studios, 1996),
-a rail shooter that plays pre-rendered Cinepak video with enemies, aiming and a small real-time
-3D "free-look" renderer layered on top.
+[![build](https://github.com/awkto/deadly-tide-decomp/actions/workflows/build.yml/badge.svg)](https://github.com/awkto/deadly-tide-decomp/actions/workflows/build.yml)
 
-The original engine (`DTPLAYER.EXE`) was decompiled for understanding; this repo contains the
-documented formats and mechanics, plus a new engine written from those docs in C11 + SDL3 that
-runs natively and in the browser (WebAssembly).
+A new engine for **Deadly Tide** (Rainbow Studios / Microsoft, 1996). The original is an underwater rail
+shooter for Windows 95: you fly through pre-rendered Cinepak video while enemies, your guns and the HUD are
+drawn over it, with a small real-time 3D "free-look" view in places. This project documents how the original
+works and plays it again on modern systems, natively on Linux, Windows and macOS and in the browser.
 
-**No game data is included or hosted.** You need your own copy of the original 4 CDs.
+**Play it in your browser:** https://awkto.github.io/deadly-tide-decomp/ (bring your own game files)
+**Downloads:** [latest release](https://github.com/awkto/deadly-tide-decomp/releases/latest)
 
-## Status
-- File formats, scene graph, gameplay data, combat and free-look renderer: documented in `docs/`.
-- Engine: plays the whole game — video + audio, branching scene graph, enemies, weapons with heat,
-  health/death, HUD, SFX, free-look 3D scenes, the mission-select globe, save points.
-  Verified headless (a bot completes the game) and with scripted mouse/keyboard input in a window and the browser.
-- Browser build: play it at **https://awkto.github.io/deadly-tide-decomp/** with your own game files (pick the CD folders and DT.EXE). Files are read lazily from your disk, never uploaded or copied into memory.
+> **No game data is included.** You need your own copy of the original four CDs. The engine reads the game's
+> files from your disk; in the browser they are read locally and never uploaded.
 
-See [PLAN.md](PLAN.md) for details and next steps.
+## What you get
+- **The whole game:** video and audio, the branching scene graph, enemies, weapons with heat, ACT missiles,
+  health and death, save points, the mission-select globe, the free-look 3D scenes, and the original
+  launcher screen (pilots, difficulty, controls, volume) drawn from your own `DT.EXE`.
+- **60 fps:** the game still thinks at its original 15 Hz, but the engine draws frames in between, so the
+  camera, enemies, shots, explosions and screen shake move at your display's rate. With a *motion pack*
+  the video itself plays at 60 fps (see [60 fps video](#60-fps-video)).
+- **Sharp HUDs:** the original HUD redrawn as vector shapes at your screen's resolution (Classic HD), an
+  alternative instrument-style HUD (Alt), or the 1996 pixel art.
+- **Skip, record, gamepad:** Enter skips any cinematic; F9 records gameplay to a video file; gamepads
+  work, including hot-plugging.
+- **Builds everywhere:** C11 and SDL3, one code base for the desktop and WebAssembly builds.
 
-## Game files
-Copy the `.L96` files from each CD into one folder (or keep them as `cd1/ … cd4/` subfolders):
-`LOGOS`, `INTRO`, `INTROB`, `LEVEL00`–`LEVEL15`, `EPILOG`, `CDn_NEXT`, plus `DT.EXE` (for the launcher
-screen). File and folder names are matched case-insensitively on every platform (`logos.l96` is fine).
-The easiest layout is to put the executable next to the `cd1/ … cd4/` folders, or next to the loose `.L96` files.
+## Getting started
 
-### First run
-Double-click the executable; no flags are needed. Without `--data` it looks for the game files in the
-folder remembered from last time, then in the executable's folder, then in the current directory. If none
-has `LOGOS.L96` or `LEVEL01.L96` (also inside `cd1`–`cd4`), it explains what is needed and opens a folder
-picker; the folder you choose is remembered (`datadir.txt` in the per-user data folder). `--choose-data`
-shows the picker again to change it; `--data DIR` always wins.
+### 1. Your game files
+Copy the `.L96` files from each CD into one folder, or keep them as `cd1/` … `cd4/` subfolders:
+`LOGOS`, `INTRO`, `INTROB`, `LEVEL00`–`LEVEL15`, `EPILOG`, `CDn_NEXT`, plus `DT.EXE` for the launcher
+screen. Names are matched case-insensitively (`logos.l96` is fine).
 
-## Build (native)
-```sh
-cmake -S engine -B build/native -DCMAKE_BUILD_TYPE=Release   # fetches and builds SDL3 statically
-cmake --build build/native -j
-build/native/deadlytide --data /path/to/game --level LOGOS   # full game from the start
-build/native/deadlytide --data /path/to/game --level LEVEL00 # mission select globe
-```
-With the original `DT.EXE` in the data folder (or its `cd1/`), the game opens with the original
-launcher screen (pilots, controls, difficulty, volume), drawn from your own `DT.EXE`; `--no-menu` skips it.
-Mouse aims and fires, Space fires the ACT secondary weapon, Enter skips a cinematic (pad Y; the web page
-also shows a Skip button), Esc keeps the original's per-scene skip (which can return to the hub), F2 = hub,
-F5 = restart level, F6 = HUD look (Classic HD, Alt, original pixel art; saved per pilot, `--hud`),
-F7 = smooth video source (motion pack on the CPU or the GPU), F9 = record gameplay (see below),
-Pause or F3 pauses (also automatic when the window loses focus; any key or click resumes), F1 = help overlay
-while paused, F4 = mute / unmute, F12 = screenshot (`dumpNNNN.bmp` in the user data folder, next to the save INI),
-F11 or Alt+Enter toggles borderless fullscreen (`--fullscreen` starts in it). A gamepad works too (hot-plug,
-first one used; any stick motion or button takes over from the mouse until it moves): left stick aims
-(absolute, like the original joystick), A or right trigger fires, B/X/left trigger = ACT, Start = Esc, Back = F2;
-in the launcher the stick moves the cursor and A clicks, D-pad up/down selects.
-Q quits. Options: `--difficulty 0|1|2`, `--pilot NAME`, `--scale N`, `--filter nearest|linear|smooth`; `--help` lists everything.
+### 2a. Play in the browser
+Open https://awkto.github.io/deadly-tide-decomp/, pick (or drag in) the folder with your files, choose
+how to start (original launcher, full game, a single level, or the demo) and press Play. Settings and
+pilots are kept in your browser.
 
-The picture is two layers: the scene (video, enemies, explosions, tracers) and the HUD/crosshair overlay,
-which is drawn on top and redrawn at the display rate (the Classic HD and Alt HUDs are vector shapes and
-text drawn at the window's own resolution, with the SIL OFL fonts Chakra Petch and IBM Plex Mono), so the crosshair follows the mouse
-smoothly even though the 320x200 video runs at 15 fps. `--filter` picks how the scene is scaled:
-`nearest` (hard pixels), `linear` (bilinear), or `smooth` (the default: a Catmull-Rom 2x upscale, then
-bilinear to the window size). Started from the launcher, GRAPHIC QUALITY I / II / III selects nearest /
-linear / smooth unless `--filter` is given. The browser build has the same choice on the setup panel.
+### 2b. Play on the desktop
+Download the zip for your system from the [latest release](https://github.com/awkto/deadly-tide-decomp/releases/latest)
+and put the executable next to your game files (or next to the `cd1/` … `cd4/` folders). Double-click it.
+Without `--data` it looks in the folder used last time, then next to the executable, then in the current
+directory; if the files are not there it opens a folder picker and remembers your choice
+(`--choose-data` asks again).
 
-## 60 fps
-The game runs its logic at the original 15 Hz, but by default the engine draws frames in between:
-the free-look camera, enemies, your shots, enemy fire, explosions, hit flashes and screen shake move at the
-display's rate (`--no-smooth` turns this off). The video itself plays at 60 fps where a **motion pack**
-(`STEM.M60`) is found next to the `.L96` files or in a `smooth/` folder beside them. A motion pack holds no
-pictures: it carries the motion and blend data of the RIFE frame interpolator (an 8x8-pixel grid per
-in-between), and the engine rebuilds each in-between from your own video frames, on the CPU or as two warped
-meshes on the GPU (F7). Ready-made packs for all files are attached to the `motion-packs-v1` release
-(unzip `deadlytide-motion-packs.zip` into your game folder); the GitHub Pages build loads them by itself.
+The Linux build needs glibc 2.35 or newer. The binaries are not signed, so Windows SmartScreen and macOS
+Gatekeeper will ask before the first start.
 
-You can also build them yourself from your own files. The Linux and Windows zips carry a `rife/` folder
-(rife-ncnn-vulkan with a small patch that saves the interpolator's motion data, MIT licence): press **F8**
-in the launcher for the video packs page (pick single files or all of them, Enter builds; G picks GPU or
-CPU), or run `deadlytide --make-packs all` (`missing`, or a list such as `LEVEL01,LEVEL02`;
-`--packs-on gpu|cpu`). A Vulkan GPU is used when there is one (a few minutes per level); without one
-it runs several CPU processes (30 to 90 minutes per level). From a source checkout on Linux or macOS,
-`tools/smooth/make_motion_packs.sh GAME_DIR all` builds the engine and the patched RIFE and runs it.
+## Controls
+| Action | Keyboard / mouse | Gamepad |
+|---|---|---|
+| Aim / fire | mouse / left button | left stick (absolute, like the original joystick) / A or right trigger |
+| ACT weapon (missile) | Space | B, X or left trigger |
+| Skip the cinematic | Enter (the web page also has a Skip button) | Y |
+| Original per-scene skip (can return to the hub) | Esc | Start |
+| Back to the hub | F2 | Back |
+| Restart the level | F5 | |
+| Pause / help while paused | Pause or F3 / F1 | |
+| HUD look (Classic HD, Alt, original) | F6 | |
+| Video source (motion pack on CPU or GPU) | F7 | |
+| Record gameplay | F9 | |
+| Mute / screenshot | F4 / F12 | |
+| Fullscreen | F11 or Alt+Enter | |
+| Quit | Q | |
+
+The game pauses by itself when the window loses focus. In the launcher the stick moves the cursor, A clicks
+and the D-pad selects; **F8** opens the video packs page.
+
+## 60 fps video
+The video is 15 fps. A **motion pack** (`STEM.M60`, one per `.L96` file) lets the engine show three extra
+frames between every two video frames. A pack holds no pictures: it carries the motion data of the
+[RIFE](https://github.com/hzwer/ECCV2022-RIFE) frame interpolator (two flow fields and a blend mask on an
+8x8-pixel grid per in-between, about 2 KB each), and the engine rebuilds each in-between from your own video
+frames, on the CPU or as two warped meshes on the GPU (F7). Every entry is checked against a checksum of the
+frame it belongs to, so a pack never applies to the wrong picture.
+
+Packs go in a `smooth/` folder next to your `.L96` files (or next to them directly). Three ways to get them:
+
+- **Download** `deadlytide-motion-packs.zip` from the [`motion-packs-v1`](https://github.com/awkto/deadly-tide-decomp/releases/tag/motion-packs-v1)
+  release (435 MB, all files) and unzip it into your game folder. The browser build at GitHub Pages uses
+  them automatically.
+- **Build them in the game:** press **F8** in the launcher, pick files (or all of them) and press Enter.
+  Or from a terminal: `deadlytide --make-packs all` (also `missing`, or a list such as `LEVEL01,LEVEL02`;
+  `--packs-on gpu|cpu` to choose). This uses the `rife/` folder shipped in the Linux and Windows zips.
+  With a Vulkan GPU a level takes a few minutes; on the CPU it runs several processes and takes 30 to 90
+  minutes per level. On Linux the RIFE binary needs the Vulkan loader (`libvulkan1`) even for the CPU.
+  `DT_RIFE=/path/to/rife` points the game at another RIFE folder. The macOS zip has no `rife/` yet; use
+  the script below.
+- **From a source checkout** (Linux, macOS): `tools/smooth/make_motion_packs.sh /path/to/game all` builds
+  the engine and the patched RIFE, then runs the generator. Details in [`tools/smooth/`](tools/smooth/README.md).
+
+Without packs, everything except the video itself still moves at display rate. `--no-smooth` (or the
+checkbox in the browser) turns all of it off.
 
 ## Recording gameplay
-F9 starts and stops a recording, for trailers and clips. The native build reads back every frame at the
-window's resolution (sharp HUD included) and pipes it to `ffmpeg` (which must be on `PATH`) at a constant
-60 fps with the game's final audio mix, and saves `deadlytide-YYYYMMDD-HHMMSS.mp4` in the user data folder
-(next to the screenshots); the window title shows `[REC]`. The browser build records the canvas and the
-game's audio with MediaRecorder (the Record button or F9) and downloads a `.webm`. The on-screen
-"ENTER SKIP" hint is left out while recording.
+F9 starts and stops a recording. The desktop build reads back every frame at the window's resolution (sharp
+HUD included), pipes it to `ffmpeg` (which must be on your `PATH`) at a constant 60 fps together with the
+game's final audio mix, and saves `deadlytide-YYYYMMDD-HHMMSS.mp4` in the user data folder; the window title
+shows `[REC]` meanwhile. The browser build records the canvas and the game's audio with MediaRecorder (F9 or
+the Record button) and downloads a `.webm`. The "ENTER SKIP" hint is hidden while recording.
 
-Headless build without SDL (for testing): `cmake -S engine -B build/headless -DDT_HEADLESS=ON`, then e.g.
-`build/headless/deadlytide --data DIR --level LEVEL01 --headless --no-pace --bot` (prints the path taken
-and combat stats) or `--dump-frames OUT --every 15`.
+## Picture and HUD
+The picture is two layers: the scene (video, enemies, explosions, tracers) and the HUD on top. The Classic HD
+and Alt HUDs are vector shapes and text drawn at your window's own resolution (fonts: Chakra Petch and IBM
+Plex Mono), so they stay sharp at any size. `--filter` sets how the 320x200 scene is scaled: `smooth`
+(default; Catmull-Rom 2x, then bilinear), `linear`, or `nearest` (hard pixels). In the launcher, GRAPHIC
+QUALITY I / II / III picks nearest / linear / smooth.
 
-## Build (browser)
-Playable build: https://awkto.github.io/deadly-tide-decomp/ (bring your own CD files; nothing is uploaded).
-With emsdk: `emcmake cmake -S engine -B build/wasm && cmake --build build/wasm`, serve `build/wasm/`
-over HTTP, open `index.html`, pick (or drag in a whole folder of) your `.L96` files and `DT.EXE`, choose a start
-mode (the original launcher screen, full game, a single level, or the demo) and difficulty, press Play.
-Files are read lazily from your disk and never uploaded; pilots are kept in the browser's localStorage.
+## Command line
+`deadlytide --help` lists everything. The most useful options:
 
-## Prebuilt binaries / CI
-GitHub Actions (`.github/workflows/build.yml`) builds Linux, Windows (MSVC), macOS and the browser (WebAssembly)
-version on every push to `main` and every pull request; each run uploads one zip per platform as a workflow artifact.
-Pushing a `v*` tag publishes those zips as a GitHub release. The binaries contain the engine only: you still need
-your own game files (see "Game files").
-
-## Docs
-| File | Contents |
+| Option | Effect |
 |---|---|
-| `docs/L96_FORMAT.md` | `.L96` container: header, index, groups, carry sectors |
-| `docs/ENGINE_MAP.md` | original engine architecture, threads, subsystems |
-| `docs/SCENE_GRAPH.md` | segment records, branch/hotspot table, death/save/hub logic |
-| `docs/GAMEPLAY_DATA.md` | per-frame camera header, enemy/sprite blocks, RLE sprites |
-| `docs/COMBAT_SPEC.md` | crosshair, weapons + heat, hit-scan, health, HUD, SFX |
-| `docs/FREELOOK_SPEC.md` | skybox renderer, tile textures, camera modes |
-| `docs/graphs/` | rendered scene graphs |
+| `--data DIR` | folder with the game files |
+| `--level NAME` | start at `LOGOS` (full game), `LEVEL00` (mission globe) or a level |
+| `--no-menu` / `--menu` | skip / require the launcher screen |
+| `--difficulty 0\|1\|2`, `--pilot NAME` | difficulty and pilot (saved progress) |
+| `--hud classic\|alt\|original` | HUD look |
+| `--filter nearest\|linear\|smooth`, `--scale N`, `--fullscreen` | picture |
+| `--no-smooth` | only draw the 15 Hz ticks |
+| `--make-packs LIST`, `--packs-on auto\|gpu\|cpu`, `--jobs N` | build motion packs and exit |
 
-## Tools
-`tools/l96.py` (reader: `info`, `check`, `graph`), `tools/sprites.py` (sprite decode + overlays),
-`tools/freelook.py` (renderer prototype), `tools/dump_assets.py` (bulk export), `tools/ghidra/`
-(headless decompile export), `tools/wine/` (running the original under Wine for reference).
+Saves (`dt_save.ini`), screenshots and recordings go to the per-user data folder
+(`~/.local/share/DeadlyTide/deadlytide/` on Linux, `%APPDATA%\DeadlyTide\deadlytide\` on Windows).
+
+## Building from source
+Requirements: CMake 3.16+, a C11 compiler (GCC, Clang or MSVC). SDL3 is downloaded and built statically.
+```sh
+cmake -S engine -B build/native -DCMAKE_BUILD_TYPE=Release
+cmake --build build/native -j
+build/native/deadlytide --data /path/to/game
+```
+- **Browser:** with [emsdk](https://emscripten.org/): `emcmake cmake -S engine -B build/wasm && cmake --build build/wasm`,
+  then serve `build/wasm/` over HTTP and open `index.html`. A server can also bundle game files for a private
+  install: list them in `data/manifest.json` (see `engine/web/index.html`).
+- **Headless** (no SDL, for tests): `cmake -S engine -B build/headless -DDT_HEADLESS=ON`, then for example
+  `build/headless/deadlytide --data DIR --level LEVEL01 --headless --no-pace --bot` (a bot plays and prints
+  the path taken and combat stats) or `--dump-frames OUT --every 15`.
+- **CI:** GitHub Actions builds Linux, Windows, macOS and WebAssembly on every push and pull request, deploys
+  the browser build to GitHub Pages, and publishes the zips as a release when a `v*` tag is pushed.
+
+## How it works
+The original engine is `DTPLAYER.EXE`. It was studied with a decompiler to understand the file formats and
+the game rules, which are written up in `docs/`; the engine here is new code written from those notes, not
+a translation of the original's code.
+
+| Part | Files |
+|---|---|
+| `.L96` container (video groups, audio, carry sectors) | `engine/src/l96.c`, [`docs/L96_FORMAT.md`](docs/L96_FORMAT.md) |
+| Cinepak video decoder | `engine/src/cinepak.c` |
+| Scene graph: segments, branches, hub, saves, deaths | `engine/src/chain.c`, `scene.c`, [`docs/SCENE_GRAPH.md`](docs/SCENE_GRAPH.md) |
+| Enemies, sprites, combat, HUD rules | `engine/src/game.c`, `sprites.c`, [`docs/GAMEPLAY_DATA.md`](docs/GAMEPLAY_DATA.md), [`docs/COMBAT_SPEC.md`](docs/COMBAT_SPEC.md) |
+| Free-look 3D renderer | `engine/src/freelook.c`, [`docs/FREELOOK_SPEC.md`](docs/FREELOOK_SPEC.md) |
+| Launcher screen from `DT.EXE` resources | `engine/src/menu.c`, `peres.c`, [`docs/LAUNCHER.md`](docs/LAUNCHER.md) |
+| Display-rate frames, motion packs, pack generator | `engine/src/smooth.c`, `chain.c`, `packgen.c` |
+| Sharp HUD (vector drawing, fonts) | `engine/src/vg.c`, `hud.c` |
+| Platform layer (SDL3: window, audio, input, recording) | `engine/src/platform.c`, `record_sdl.c` |
+
+[`docs/ENGINE_MAP.md`](docs/ENGINE_MAP.md) maps the original engine's threads and subsystems, and
+[`docs/COVERAGE.md`](docs/COVERAGE.md) tracks what is implemented. `docs/graphs/` has rendered scene graphs.
+
+### Tools
+`tools/l96.py` (reader: `info`, `check`, `graph`), `tools/sprites.py` (sprite decoding and overlays),
+`tools/freelook.py` (renderer prototype), `tools/dump_assets.py` (bulk export from your own files),
+`tools/ghidra/` (headless decompiler export), `tools/wine/` (running the original under Wine for reference),
+`tools/smooth/` (motion packs). `engine/tools/` has small C tools and fuzzers for the decoders.
+
+## Legal
+This is an unofficial fan project. It is not affiliated with or endorsed by Microsoft or Rainbow Studios.
+"Deadly Tide" is used only to name the game this engine plays. The repository contains no game data;
+the engine does nothing without your own copy. The motion packs in the `motion-packs-v1` release are
+derived from the game's video (motion data only, no images) and are offered separately from the code.
+If you hold rights to the game and want something removed, please
+[open an issue](https://github.com/awkto/deadly-tide-decomp/issues) and it will be taken down.
+
+## Licence
+The code and documentation in this repository are under the [MIT licence](LICENSE).
+Third-party parts keep their own licences; the full texts are in
+[`THIRD_PARTY_LICENSES.txt`](THIRD_PARTY_LICENSES.txt), which every release zip includes:
+
+| Component | Licence | Where |
+|---|---|---|
+| SDL3 | zlib | downloaded at build time |
+| stb_truetype (Sean Barrett) | MIT / public domain | `engine/third_party/stb_truetype.h` |
+| tinf 1.2.1 (Jørgen Ibsen) | zlib | `engine/third_party/tinf/` |
+| sdefl (Micha Mettke) | MIT / public domain | `engine/third_party/sdefl/` |
+| Chakra Petch, IBM Plex Mono fonts | SIL Open Font Licence 1.1 | `engine/third_party/fonts/` |
+| rife-ncnn-vulkan (nihui) and the RIFE v4.6 model | MIT | built by CI with `tools/smooth/rife-flow-dump.patch`, shipped as `rife/` in the Linux and Windows zips |
+| ncnn (Tencent), glslang (Khronos) | BSD 3-Clause and others | linked into `rife/rife-ncnn-vulkan` |

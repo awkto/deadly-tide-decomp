@@ -63,7 +63,7 @@ jobs:
       - name: Package
         run: |
           mkdir -p dist/deadlytide-linux-x86_64
-          cp build/native/deadlytide README.md dist/deadlytide-linux-x86_64/
+          cp build/native/deadlytide README.md LICENSE THIRD_PARTY_LICENSES.txt dist/deadlytide-linux-x86_64/
           cp -r rife dist/deadlytide-linux-x86_64/
           cd dist && cmake -E tar cf deadlytide-linux-x86_64.zip --format=zip deadlytide-linux-x86_64
       - uses: actions/upload-artifact@v4
@@ -110,7 +110,7 @@ jobs:
       - name: Package
         run: |
           mkdir -p dist/deadlytide-windows-x86_64
-          cp build/native/Release/deadlytide.exe README.md dist/deadlytide-windows-x86_64/
+          cp build/native/Release/deadlytide.exe README.md LICENSE THIRD_PARTY_LICENSES.txt dist/deadlytide-windows-x86_64/
           cp -r rife dist/deadlytide-windows-x86_64/
           cd dist && cmake -E tar cf deadlytide-windows-x86_64.zip --format=zip deadlytide-windows-x86_64
       - uses: actions/upload-artifact@v4
@@ -129,7 +129,7 @@ jobs:
       - name: Package
         run: |
           mkdir -p dist/deadlytide-macos
-          cp build/native/deadlytide README.md dist/deadlytide-macos/
+          cp build/native/deadlytide README.md LICENSE THIRD_PARTY_LICENSES.txt dist/deadlytide-macos/
           cd dist && cmake -E tar cf deadlytide-macos.zip --format=zip deadlytide-macos
       - uses: actions/upload-artifact@v4
         with:
@@ -157,7 +157,7 @@ jobs:
       - name: Package
         run: |
           mkdir -p dist/deadlytide-web
-          cp build/wasm/index.html build/wasm/deadlytide.js build/wasm/deadlytide.wasm README.md dist/deadlytide-web/
+          cp build/wasm/index.html build/wasm/deadlytide.js build/wasm/deadlytide.wasm README.md LICENSE THIRD_PARTY_LICENSES.txt dist/deadlytide-web/
           cd dist && cmake -E tar cf deadlytide-web.zip --format=zip deadlytide-web
       - uses: actions/upload-artifact@v4
         with:

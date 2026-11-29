@@ -5,7 +5,7 @@ every video frame, the `FG` object blocks (enemies and overlays, one block per v
 sprite sets in the `.L96` header section. Container layout: `docs/L96_FORMAT.md`. Engine overview:
 `docs/ENGINE_MAP.md`. Tool: `tools/sprites.py` (it uses `tools/l96.py` and does not change it).
 
-Function addresses are in `DTPLAYER.EXE`. Names follow `decomp/symbols.tsv`. "Checked" means the
+Function addresses are in `DTPLAYER.EXE`. Names follow `docs/ENGINE_MAP.md` (the authors' symbol table behind it is not published). "Checked" means the
 claim was tested on LEVEL01 data with `tools/sprites.py`, unless a different file is named.
 
 ## 1. Coordinate conventions (read this first)

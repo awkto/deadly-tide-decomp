@@ -3,7 +3,7 @@
 This is a specification for reimplementing the gameplay layer of `DTPLAYER.EXE` (input, crosshair,
 weapons, hit testing, actor states, enemy fire, health, HUD, SFX triggers, branch inputs, save data)
 in C. It is written against the static decompile. Addresses are virtual addresses in `DTPLAYER.EXE`.
-Names follow `decomp/symbols.tsv` and `docs/ENGINE_MAP.md`. File formats, segment records, FG
+Names follow `docs/ENGINE_MAP.md` (the authors' symbol table behind it is not published). File formats, segment records, FG
 records and table44 are in `docs/GAMEPLAY_DATA.md` and `docs/SCENE_GRAPH.md`; this document only
 repeats what is needed to follow the logic. Rendering of type-6 scenes and panorama projection are
 out of scope.

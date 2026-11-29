@@ -25,7 +25,7 @@ How to read this: every game function has at least a working name and role. The 
 
 Evidence for bucket A: the library block starts right after the last game function (0x418240 `Tga_WriteData`) with the import thunks (0x41842a to 0x418448), then `_strrchr`, `__fread_lk`, `__ftol`, `_rand`, `_sprintf`, `_memcpy`, stdio, `__global_unwind2`/`__local_unwind2`, `__handle_exc`, `entry` (0x418ed0, the CRT start), `__setargv`, locale and ctype, float-to-string, `__aulldiv`/`__aullrem`, `RtlUnwind`. About 58% (98 of 168) of these carry Ghidra library-signature names; the rest are unnamed but sit in the same contiguous block, are called only from CRT functions (or are leaf helpers called from many CRT sites), and match the usual MSVC 5/6 CRT layout. The unnamed CRT functions were not individually verified.
 
-Note on `symbols.tsv`: all 215 rows are DTPLAYER.EXE addresses (0x4021a0 to 0x418240), none belong to DT.EXE.
+Note on the (unpublished) symbol table: all 215 rows are DTPLAYER.EXE addresses (0x4021a0 to 0x418240), none belong to DT.EXE.
 
 ## Recovery pass for the launcher (DT.EXE) and the player stubs
 

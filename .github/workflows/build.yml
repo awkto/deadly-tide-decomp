@@ -122,7 +122,7 @@ jobs:
           cp build/wasm/index.html build/wasm/deadlytide.js build/wasm/deadlytide.wasm site/
           touch site/.nojekyll
           # motion packs (RIFE motion + blend data only, no pictures) from the motion-packs-v1 release
-          if [ "$GITHUB_EVENT_NAME" = push ] && gh release view motion-packs-v1 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && gh release view motion-packs-v1 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             mkdir -p site/packs
             gh release download motion-packs-v1 -R "$GITHUB_REPOSITORY" -p '*.M60' -D site/packs
             python3 -c "import os,json; d='site/packs'; json.dump([{'name':f,'path':f,'size':os.path.getsize(os.path.join(d,f))} for f in sorted(os.listdir(d)) if f.endswith('.M60')], open(d+'/manifest.json','w'))"
@@ -133,7 +133,7 @@ jobs:
           path: site
 
   pages:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     needs: wasm
     runs-on: ubuntu-latest
     permissions:

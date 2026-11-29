@@ -34,3 +34,12 @@ Records are delta coded and deflated (about 2 KB per in-between, 25 MB for LEVEL
 3. `build_motion_pack.py vd_LEVEL01 out_LEVEL01 LEVEL01.M60`.
 
 `repack_motion.py IN.M60 OUT.M60 [--raw]` converts between the packed and the raw record forms.
+
+### The engine's generator
+
+`deadlytide --make-packs LIST` (and the launcher's F8 page) does all of the above in one go: it decodes
+each segment, runs the patched RIFE per segment (GPU through Vulkan when a real device answers, else
+`-g -1` CPU processes in parallel), compacts the dumps into records (as `compact.py`), and writes the
+packed `.M60` (as `build_motion_pack.py`). Code: `engine/src/packgen.c`. The patch dumps from both the
+CPU and the GPU (Vulkan) v4 paths; GPU records match the CPU ones to fp16 precision.
+`make_motion_packs.sh` builds everything from a source checkout and runs it.

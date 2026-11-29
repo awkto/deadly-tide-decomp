@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # rife-ncnn-vulkan for the motion pack generator (F8 / --make-packs), with tools/smooth/rife-flow-dump.patch
+  RIFE_SHA: a7532fc3f9f8f008cd6eecd6f2ffe2a9698e0cf7
+
 jobs:
   linux:
     # oldest supported runner: the binary then runs on any distro with glibc >= 2.35
@@ -38,10 +42,29 @@ jobs:
           build/headless/deadlytide --help > help.txt 2>&1 || true
           cat help.txt
           grep -q -- --level help.txt
+      - name: RIFE (cached)
+        id: rife-cache
+        uses: actions/cache@v4
+        with:
+          path: rife
+          key: rife-linux-${{ env.RIFE_SHA }}-${{ hashFiles('tools/smooth/rife-flow-dump.patch') }}
+      - name: Build RIFE with the flow-dump patch
+        if: steps.rife-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get install -y --no-install-recommends libvulkan-dev
+          git init -q rnv && cd rnv
+          git remote add origin https://github.com/nihui/rife-ncnn-vulkan.git
+          git fetch -q --depth 1 origin "$RIFE_SHA" && git checkout -q FETCH_HEAD
+          git submodule update --init --recursive --depth 1
+          git apply ../tools/smooth/rife-flow-dump.patch
+          cmake -S src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j
+          mkdir -p ../rife && cp build/rife-ncnn-vulkan ../rife/ && cp -r models/rife-v4.6 ../rife/ && cp LICENSE ../rife/LICENSE-rife-ncnn-vulkan
       - name: Package
         run: |
           mkdir -p dist/deadlytide-linux-x86_64
           cp build/native/deadlytide README.md dist/deadlytide-linux-x86_64/
+          cp -r rife dist/deadlytide-linux-x86_64/
           cd dist && cmake -E tar cf deadlytide-linux-x86_64.zip --format=zip deadlytide-linux-x86_64
       - uses: actions/upload-artifact@v4
         with:
@@ -59,10 +82,32 @@ jobs:
         run: cmake -S engine -B build/native
       - name: Build (Release)
         run: cmake --build build/native --config Release --parallel
+      - name: RIFE (cached)
+        id: rife-cache
+        uses: actions/cache@v4
+        with:
+          path: rife
+          key: rife-windows-${{ env.RIFE_SHA }}-${{ hashFiles('tools/smooth/rife-flow-dump.patch') }}
+      - name: Build RIFE with the flow-dump patch
+        if: steps.rife-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -sSL -o vksdk.exe "https://sdk.lunarg.com/sdk/download/1.2.162.0/windows/VulkanSDK-1.2.162.0-Installer.exe?Human=true"
+          7z x -aoa vksdk.exe -oVulkanSDK > /dev/null
+          export VULKAN_SDK="$(cygpath -m "$PWD")/VulkanSDK"
+          git init -q rnv && cd rnv
+          git remote add origin https://github.com/nihui/rife-ncnn-vulkan.git
+          git fetch -q --depth 1 origin "$RIFE_SHA" && git checkout -q FETCH_HEAD
+          git submodule update --init --recursive --depth 1
+          git apply ../tools/smooth/rife-flow-dump.patch
+          cmake -A x64 -S src -B build
+          cmake --build build --config Release -j 4
+          mkdir -p ../rife && cp build/Release/rife-ncnn-vulkan.exe ../rife/ && cp -r models/rife-v4.6 ../rife/ && cp LICENSE ../rife/LICENSE-rife-ncnn-vulkan
+          cp /c/Windows/System32/vcomp140.dll ../rife/
       - name: Package
         run: |
           mkdir -p dist/deadlytide-windows-x86_64
           cp build/native/Release/deadlytide.exe README.md dist/deadlytide-windows-x86_64/
+          cp -r rife dist/deadlytide-windows-x86_64/
           cd dist && cmake -E tar cf deadlytide-windows-x86_64.zip --format=zip deadlytide-windows-x86_64
       - uses: actions/upload-artifact@v4
         with:

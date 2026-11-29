@@ -488,6 +488,7 @@ int plat_quit_requested(void)
             if (ev.key.key == SDLK_ESCAPE) g_mkeys |= PLAT_MK_ESC;
             if (ev.key.key == SDLK_UP) g_mkeys |= PLAT_MK_UP;
             if (ev.key.key == SDLK_DOWN) g_mkeys |= PLAT_MK_DOWN;
+            if (ev.key.key == SDLK_F8) g_mkeys |= PLAT_MK_F8;
         }
         if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_BACKSPACE) g_mkeys |= PLAT_MK_BACKSPACE; /* repeats too */
         if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT) { g_mpress = 1; g_mdown = 1; }
@@ -838,3 +839,17 @@ int plat_recording(void) { return g_web_rec; }
 #else
 int plat_recording(void) { return g_rec.on; }
 #endif
+
+typedef struct { void (*fn)(void *); void *arg; } ThreadStart;
+static int SDLCALL thread_entry(void *p) { ThreadStart t = *(ThreadStart *)p; SDL_free(p); t.fn(t.arg); return 0; }
+void *plat_thread_start(void (*fn)(void *), void *arg)
+{
+    ThreadStart *t = SDL_malloc(sizeof *t);
+    if (!t) { fn(arg); return NULL; }
+    t->fn = fn; t->arg = arg;
+    SDL_Thread *th = SDL_CreateThread(thread_entry, "dt-worker", t);
+    if (!th) { SDL_free(t); fn(arg); }
+    return th;
+}
+void plat_thread_join(void *t) { if (t) SDL_WaitThread((SDL_Thread *)t, NULL); }
+int plat_cpu_count(void) { return SDL_GetNumLogicalCPUCores(); }

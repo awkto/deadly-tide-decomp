@@ -142,3 +142,6 @@ int plat_choose_folder(const char *start, char *out, size_t n) { (void)start; (v
 int plat_record_toggle(void) { return -1; }
 const char *plat_record_msg(void) { return NULL; }
 int plat_recording(void) { return 0; }
+void *plat_thread_start(void (*fn)(void *), void *arg) { fn(arg); return NULL; }
+void plat_thread_join(void *t) { (void)t; }
+int plat_cpu_count(void) { return 1; }

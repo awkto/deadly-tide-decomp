@@ -57,6 +57,9 @@ endif()
 
 # Platform layer (all SDL calls live in platform.c) + front end.
 add_executable(deadlytide src/main.c ${DT_PLATFORM_SRC})
+if(NOT EMSCRIPTEN)
+  target_sources(deadlytide PRIVATE src/packgen.c)   # motion pack generator (starts RIFE processes)
+endif()
 target_link_libraries(deadlytide PRIVATE dtcore ${DT_SDL_TARGET})
 
 if(MSVC)

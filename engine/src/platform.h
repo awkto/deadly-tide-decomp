@@ -116,6 +116,7 @@ void plat_text_input(int on);
 #define PLAT_MK_ESC 4u
 #define PLAT_MK_UP 8u
 #define PLAT_MK_DOWN 16u
+#define PLAT_MK_F8 32u   /* launcher: the video packs page */
 void plat_take_menu_input(char *text, size_t n, unsigned *keys, int *pressed, int *released, int *down);
 /* Nonzero (sticky) once the window's close button was used. */
 int  plat_close_requested(void);
@@ -138,6 +139,11 @@ int plat_recording(void);   /* a recording is running (the HUD leaves out its hi
 /* ---- First-run helpers (native build) ---- */
 /* Folder of the executable, with a trailing separator ("" if unknown). */
 const char *plat_base_dir(void);
+/* Threads for long jobs (packgen.h): start runs fn(arg) on a new thread (NULL: it ran on this one, done);
+ * join waits for it. plat_cpu_count: logical cores. */
+void *plat_thread_start(void (*fn)(void *), void *arg);
+void  plat_thread_join(void *t);
+int   plat_cpu_count(void);
 /* Modal message box (works before plat_init). */
 void plat_message(const char *title, const char *text);
 /* Native "choose folder" dialog; blocks (pumping events) until answered. 1 = chosen, written to out. */

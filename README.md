@@ -70,7 +70,14 @@ pictures: it carries the motion and blend data of the RIFE frame interpolator (a
 in-between), and the engine rebuilds each in-between from your own video frames, on the CPU or as two warped
 meshes on the GPU (F7). Ready-made packs for all files are attached to the `motion-packs-v1` release
 (unzip `deadlytide-motion-packs.zip` into your game folder); the GitHub Pages build loads them by itself.
-`tools/smooth/` builds them from your own copy.
+
+You can also build them yourself from your own files. The Linux and Windows zips carry a `rife/` folder
+(rife-ncnn-vulkan with a small patch that saves the interpolator's motion data, MIT licence): press **F8**
+in the launcher for the video packs page (pick single files or all of them, Enter builds; G picks GPU or
+CPU), or run `deadlytide --make-packs all` (`missing`, or a list such as `LEVEL01,LEVEL02`;
+`--packs-on gpu|cpu`). A Vulkan GPU is used when there is one (a few minutes per level); without one
+it runs several CPU processes (30 to 90 minutes per level). From a source checkout on Linux or macOS,
+`tools/smooth/make_motion_packs.sh GAME_DIR all` builds the engine and the patched RIFE and runs it.
 
 ## Recording gameplay
 F9 starts and stops a recording, for trailers and clips. The native build reads back every frame at the

@@ -28,6 +28,9 @@
 #include "menu.h"
 #include "platform.h"
 #include "save.h"
+#ifndef __EMSCRIPTEN__
+#include "packgen.h"
+#endif
 
 /* ---- Combat options --------------------------------------------------------
  * --difficulty takes the registry value DifficultyLevel (COMBAT_SPEC §11): 1 (default) -> index 0
@@ -648,6 +651,165 @@ static int is_demo_pilot(const char *s)
     return *s == 0;
 }
 
+#ifndef __EMSCRIPTEN__
+/* ---- 60 fps video packs: build STEM.M60 from the player's own files (packgen.h) ---------------------- */
+
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wformat-truncation"   /* short stems in fixed buffers */
+#endif
+static const char *g_packs_data;    /* the data folder (menu_session) */
+
+static void packs_fill(PackGen *pg, const char *data, const char *list, int backend, int jobs)
+{
+    memset(pg, 0, sizeof *pg);
+    snprintf(pg->data_dir, sizeof pg->data_dir, "%s", data);
+    pg->backend = backend; pg->jobs = jobs;
+    char stems[PACKGEN_MAX_STEMS][16];
+    int have[PACKGEN_MAX_STEMS];
+    int n = packgen_list(data, stems, have, PACKGEN_MAX_STEMS);
+    for (int i = 0; i < n; i++) {
+        int want = !strcmp(list, "all") || (!strcmp(list, "missing") && !have[i]);
+        if (!want) {   /* comma list of stems */
+            const char *q = list;
+            size_t l = strlen(stems[i]);
+            while (*q) {
+                if (!strncmp(q, stems[i], l) && (q[l] == ',' || q[l] == 0)) { want = 1; break; }
+                q = strchr(q, ',');
+                if (!q) break;
+                q++;
+            }
+        }
+        if (want) snprintf(pg->stems[pg->n_stems++], 16, "%s", stems[i]);
+    }
+}
+
+static void packs_thread(void *arg) { packgen_run(arg); }
+
+/* --make-packs LIST: build from the command line, progress on stderr. */
+static int packs_cli(const char *data, const char *list, int backend, int jobs)
+{
+    static PackGen pg;
+    packs_fill(&pg, data, list, backend, jobs);
+    if (!pg.n_stems) { fprintf(stderr, "--make-packs: no matching .L96 files in %s (LIST: all, missing, or e.g. LEVEL01,LEVEL02)\n", data); return 2; }
+    void *t = plat_thread_start(packs_thread, &pg);
+    long last = -1;
+    uint64_t t0 = plat_time_ms();
+    while (t && pg.state <= PG_RUNNING) {
+        long pct = pg.frames_total ? pg.frames_done * 100 / pg.frames_total : 0;
+        if (pct != last) {
+            fprintf(stderr, "packgen: %s (%d/%d) %ld%%  [%s]  %.0f s\n", pg.stems[pg.stem_i], pg.stem_i + 1, pg.n_stems, pct, pg.backend_name,
+                    (double)(plat_time_ms() - t0) / 1000.0);
+            last = pct;
+        }
+        plat_delay_ms(1000);
+    }
+    plat_thread_join(t);
+    fprintf(stderr, "packgen: %d of %d file(s) built%s%s\n", pg.stems_done, pg.n_stems, pg.state == PG_DONE ? "" : ": ", pg.state == PG_DONE ? "" : pg.msg);
+    return pg.state == PG_DONE ? 0 : 1;
+}
+
+/* The launcher's F8 page. Pixel font on the 640x480 launcher frame, like the launcher itself. */
+static void packs_page(void)
+{
+    static uint32_t fb[MENU_W * MENU_H];
+    static PackGen pg;
+    char stems[PACKGEN_MAX_STEMS][16];
+    int have[PACKGEN_MAX_STEMS], sel[PACKGEN_MAX_STEMS] = { 0 };
+    int n = packgen_list(g_packs_data ? g_packs_data : ".", stems, have, PACKGEN_MAX_STEMS);
+    for (int i = 0; i < n; i++) sel[i] = !have[i];
+    char rife[1100];
+    int rife_ok = packgen_find_rife(rife, sizeof rife) == 0;
+    int cur = 0, backend = PG_AUTO;
+    void *th = NULL;
+    uint64_t t_start = 0;
+    const uint32_t C_T = 0xFF62F0CFu, C_I = 0xFFD6E6EEu, C_D = 0xFF7F9AABu, C_A = 0xFFFFBF47u, C_E = 0xFFFF5A3Du;
+    for (;;) {
+        if (plat_quit_requested() && plat_close_requested()) { pg.cancel = 1; break; }
+        char text[64];
+        unsigned keys;
+        int pressed, released, down;
+        plat_take_menu_input(text, sizeof text, &keys, &pressed, &released, &down);
+        int running = th && pg.state == PG_RUNNING;
+        if (th && !running) { plat_thread_join(th); th = NULL; n = packgen_list(g_packs_data, stems, have, PACKGEN_MAX_STEMS); }
+        if (keys & PLAT_MK_ESC) { if (running) pg.cancel = 1; else break; }
+        if (!running && n) {
+            if (keys & PLAT_MK_UP) cur = (cur + n - 1) % n;
+            if (keys & PLAT_MK_DOWN) cur = (cur + 1) % n;
+            for (const char *q = text; *q; q++) {
+                if (*q == ' ') sel[cur] = !sel[cur];
+                if (*q == 'a' || *q == 'A') { int all = 1; for (int i = 0; i < n; i++) all &= sel[i]; for (int i = 0; i < n; i++) sel[i] = !all; }
+                if (*q == 'm' || *q == 'M') for (int i = 0; i < n; i++) sel[i] = !have[i];
+                if (*q == 'g' || *q == 'G') backend = (backend + 1) % 3;
+            }
+            if ((keys & PLAT_MK_ENTER) && rife_ok) {
+                memset(&pg, 0, sizeof pg);
+                snprintf(pg.data_dir, sizeof pg.data_dir, "%s", g_packs_data);
+                pg.backend = backend;
+                for (int i = 0; i < n; i++) if (sel[i]) snprintf(pg.stems[pg.n_stems++], 16, "%s", stems[i]);
+                if (pg.n_stems) { pg.state = PG_RUNNING; t_start = plat_time_ms(); th = plat_thread_start(packs_thread, &pg); }
+            }
+        }
+        /* draw */
+        for (int i = 0; i < MENU_W * MENU_H; i++) fb[i] = 0xFF060D14u;
+        menu_draw_text(fb, MENU_W, MENU_H, 24, 20, "60 FPS VIDEO PACKS", C_T, 3);
+        menu_draw_text(fb, MENU_W, MENU_H, 24, 52, "MOTION DATA FOR SMOOTH VIDEO, MADE FROM YOUR OWN GAME FILES WITH RIFE.", C_D, 1);
+        menu_draw_text(fb, MENU_W, MENU_H, 24, 62, "THE GAME FINDS THEM IN THE SMOOTH FOLDER OF YOUR DATA FOLDER.", C_D, 1);
+        if (!rife_ok) {
+            menu_draw_text(fb, MENU_W, MENU_H, 24, 80, "RIFE NOT FOUND. PUT THE RIFE FOLDER FROM THE RELEASE ZIP", C_E, 1);
+            menu_draw_text(fb, MENU_W, MENU_H, 24, 90, "NEXT TO THE GAME (OR SET DT_RIFE). SEE README.", C_E, 1);
+        } else {
+            char b[160];
+            snprintf(b, sizeof b, "PROCESSOR: %s   (G CHANGES)", backend == PG_AUTO ? "GPU IF AVAILABLE, ELSE CPU" : backend == PG_GPU ? "GPU ONLY" : "CPU ONLY");
+            menu_draw_text(fb, MENU_W, MENU_H, 24, 80, b, C_I, 1);
+        }
+        for (int i = 0; i < n; i++) {
+            int col = i / 10, row = i % 10, x = 24 + col * 300, y = 104 + row * 18;
+            char b[80];
+            int busy = (running || pg.state != PG_IDLE) && pg.n_stems;
+            const char *st = have[i] ? "READY" : "MISSING";
+            uint32_t c = have[i] ? C_T : C_D;
+            if (busy) for (int k = 0; k < pg.n_stems; k++) if (!strcmp(pg.stems[k], stems[i])) {
+                if (k < pg.stems_done) { st = "BUILT"; c = C_T; }
+                else if (k == pg.stem_i && running) { st = "BUILDING"; c = C_A; }
+                else if (running) { st = "QUEUED"; c = C_I; }
+            }
+            snprintf(b, sizeof b, "%s %-8s %s", sel[i] ? "[X]" : "[ ]", stems[i], st);
+            if (i == cur && !running) for (int yy = y - 3; yy < y + 11; yy++) for (int xx = x - 6; xx < x + 280; xx++) fb[yy * MENU_W + xx] = 0xFF122331u;
+            menu_draw_text(fb, MENU_W, MENU_H, x, y, b, c, 1);
+        }
+        int py = 300;
+        if (running || pg.state > PG_RUNNING) {
+            char b[200];
+            long pct = pg.frames_total ? pg.frames_done * 100 / pg.frames_total : 0;
+            if (running) {
+                snprintf(b, sizeof b, "BUILDING %s  (%d OF %d)  %ld%%", pg.stems[pg.stem_i], pg.stem_i + 1, pg.n_stems, pct);
+                menu_draw_text(fb, MENU_W, MENU_H, 24, py, b, C_A, 2);
+                int bw = 592, fill = (int)(bw * pct / 100);
+                for (int yy = py + 22; yy < py + 30; yy++) for (int xx = 24; xx < 24 + bw; xx++) fb[yy * MENU_W + xx] = xx < 24 + fill ? C_A : 0xFF1F3A4Du;
+                double el = (double)(plat_time_ms() - t_start) / 1000.0;
+                snprintf(b, sizeof b, "%s   %d MIN %02d S ELAPSED   ESC CANCELS (AFTER THE RUNNING PARTS)", pg.backend_name[0] ? pg.backend_name : "STARTING", (int)el / 60, (int)el % 60);
+                menu_draw_text(fb, MENU_W, MENU_H, 24, py + 38, b, C_D, 1);
+            } else {
+                snprintf(b, sizeof b, "%s: %d OF %d BUILT. %s", pg.state == PG_DONE ? "DONE" : pg.state == PG_CANCELLED ? "CANCELLED" : "FAILED",
+                         pg.stems_done, pg.n_stems, pg.state == PG_FAILED ? pg.msg : "");
+                for (char *q = b; *q; q++) if (*q >= 'a' && *q <= 'z') *q = (char)(*q - 32);
+                menu_draw_text(fb, MENU_W, MENU_H, 24, py, b, pg.state == PG_DONE ? C_T : C_E, 1);
+            }
+        }
+        menu_draw_text(fb, MENU_W, MENU_H, 24, 440, running ? "ESC  CANCEL" : "UP/DOWN  MOVE    SPACE  PICK    A  ALL    M  MISSING ONLY    ENTER  BUILD    ESC  BACK", C_D, 1);
+        menu_draw_text(fb, MENU_W, MENU_H, 24, 454, "A LEVEL TAKES ABOUT 2 TO 10 MINUTES ON A GPU, 30 TO 90 ON A CPU.", C_D, 1);
+        plat_present(fb, MENU_W, MENU_H);
+        if (getenv("DT_TEST_PACKS_SHOT")) { plat_save_bmp(fb, MENU_W, MENU_H, getenv("DT_TEST_PACKS_SHOT")); break; }   /* TEST ONLY */
+        wait_ms(30);
+    }
+    if (th) { pg.cancel = 1; plat_thread_join(th); }
+}
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+#endif
+
 /* Run the menu until START or quit. 0 = START (res filled), 1 = quit. */
 static int menu_run(Menu *m, MenuResult *res)
 {
@@ -657,6 +819,9 @@ static int menu_run(Menu *m, MenuResult *res)
     plat_show_cursor(1);
     plat_text_input(1);
     menu_set_joystick_available(m, plat_joystick(&jx, &jy, &jb));
+#ifndef __EMSCRIPTEN__
+    if (getenv("DT_TEST_PACKS_SHOT")) { packs_page(); return 1; }   /* TEST ONLY: draw the F8 page once */
+#endif
     uint64_t t0 = plat_time_ms();
     long done = 0;
     for (;;) {
@@ -677,6 +842,9 @@ static int menu_run(Menu *m, MenuResult *res)
             if (keys & PLAT_MK_ESC) in.keys |= MENU_KEY_ESC;
             if (keys & PLAT_MK_UP) in.keys |= MENU_KEY_UP;
             if (keys & PLAT_MK_DOWN) in.keys |= MENU_KEY_DOWN;
+#ifndef __EMSCRIPTEN__
+            if (keys & PLAT_MK_F8) { packs_page(); t0 = plat_time_ms(); done = 0; break; }
+#endif
             *res = menu_update(m, &in);
             done++;
             redraw = 1;
@@ -685,6 +853,9 @@ static int menu_run(Menu *m, MenuResult *res)
         }
         if (redraw) {
             menu_draw(m, fb);
+#ifndef __EMSCRIPTEN__
+            menu_draw_text(fb, MENU_W, MENU_H, MENU_W - 6 * 23 - 8, MENU_H - 14, "F8  60 FPS VIDEO PACKS", 0xFFB8C8D0u, 1);
+#endif
             plat_present(fb, MENU_W, MENU_H);
         }
         wait_ms(4);
@@ -718,6 +889,9 @@ static int menu_session(const ChainOpts *co0, const uint8_t *exe, size_t n, cons
 {
     if (plat_init(CHAIN_W, CHAIN_H, scale, L96_AUDIO_RATE, "Deadly Tide") != 0) return 1;
     g_keep_window = 1;
+#ifndef __EMSCRIPTEN__
+    g_packs_data = co0->data_dir;
+#endif
     int rc = 0;
     for (;;) {
         Menu *m = menu_create(exe, n, path);      /* fresh each time: the game changed the pilot's progress */
@@ -949,6 +1123,9 @@ static void usage(void)
         "  --count N          stop after N ticks (1/15 s each)\n"
         "  --hud H            HUD look: classic (sharp, the original layout; default), alt (instrument\n"
         "                     gauges), original (the 1996 pixel HUD; default headless)\n"
+        "  --make-packs LIST  build 60 fps motion packs from your files and exit: all, missing, or e.g.\n"
+        "                     LEVEL01,LEVEL02 (needs the rife folder next to the game; also F8 in the\n"
+        "                     launcher). --packs-on auto|gpu|cpu (default auto), --jobs N (CPU processes)\n"
         "  --no-smooth        only draw the 15 Hz ticks. By default frames are drawn between them: the\n"
         "                     free-look camera, sprites, shots and effects move at display rate, and video\n"
         "                     too where a motion pack (STEM.M60 in the data folder or smooth/) is found\n"
@@ -998,6 +1175,8 @@ int main(int argc, char **argv)
     int hub_between = 0, set_highest = -1, set_sp = -1, diff_given = 0;
     const char *save_path = NULL, *pilot = "Player";
     long count = 0, demo_loops = -1;
+    const char *make_packs = NULL;
+    int packs_backend = 0, packs_jobs = 0;
     unsigned long seed = 1;
     int max_deaths = -1;
     for (int i = 1; i < argc; i++) {
@@ -1020,6 +1199,13 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--dump-frames") && more) dump = argv[++i];
         else if (!strcmp(a, "--smooth")) g_smooth = 1;
         else if (!strcmp(a, "--no-smooth")) g_smooth = 0;
+        else if (!strcmp(a, "--make-packs") && more) make_packs = argv[++i];
+        else if (!strcmp(a, "--packs-on") && more) {
+            const char *b = argv[++i];
+            packs_backend = !strcmp(b, "cpu") ? 1 : !strcmp(b, "gpu") ? 2 : !strcmp(b, "auto") ? 0 : -1;
+            if (packs_backend < 0) { usage(); return 2; }
+        }
+        else if (!strcmp(a, "--jobs") && more) packs_jobs = atoi(argv[++i]);
         else if (!strcmp(a, "--hud") && more) {
             g_hud = hud_mode_from_name(argv[++i]);
             if (g_hud < 0) { usage(); return 2; }
@@ -1066,6 +1252,13 @@ int main(int argc, char **argv)
             if (ask) { fprintf(stderr, "no game data folder chosen; use --data DIR\n"); return 1; }
             snprintf(data_buf, sizeof data_buf, ".");
         }
+    }
+    if (make_packs) {
+#ifndef __EMSCRIPTEN__
+        return packs_cli(data, make_packs, packs_backend, packs_jobs);
+#else
+        return 2;
+#endif
     }
     if (fullscreen) plat_set_fullscreen(1);   /* applied when the window opens */
     /* Launcher screen: windowed, no explicit level/file/demo. */

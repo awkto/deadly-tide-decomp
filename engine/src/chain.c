@@ -766,13 +766,13 @@ int chain_between_offset(const Chain *c, int actor, double t, float *dx, float *
     return 0;
 }
 
-int chain_between_layer(Chain *c, double t, uint32_t key, uint32_t *out)
+int chain_between_layer(Chain *c, double t, const uint32_t *bg, uint32_t *out)
 {
     if (c->bt_kind != CHAIN_BETWEEN_VIDEO) return 0;
     if (t < 0) t = 0;
     if (t > 1) t = 1;
     lerp_block(c, t, 0);
-    for (int q = 0; q < CHAIN_W * CHAIN_H; q++) out[q] = key;
+    memcpy(out, bg, sizeof c->bare);
     fg_composite(&c->spr, &c->bt_lerp, out, CHAIN_W, CHAIN_H, c->bt_hud);
     const uint32_t *sc = c->o.game && game_scene_base(c->o.game) ? game_scene_base(c->o.game) : c->scene;
     for (int q = 0; q < CHAIN_W * CHAIN_H; q++)

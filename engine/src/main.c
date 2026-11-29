@@ -383,15 +383,14 @@ static const uint32_t *scene_at(Player *p, double tb, const uint32_t *bg, double
 
 /* GPU motion in-between j (fraction tb, effects at ph): the sprite / combat layer on the CPU, the video as
  * two warped meshes (plat_present_warp). */
-#define WARP_KEY 0x00FF00FEu   /* the layer's transparent pixels (a colour the game never draws in practice) */
 static int gpu_between(Player *p, double tb, int j, double ph)
 {
     MotionVert *mv = (MotionVert *)(void *)g_warp.mesh;
     if (!smooth_motion_mesh(p->sm_cur, j, mv, &g_warp.f0, &g_warp.f1)) return 0;
-    if (!chain_between_layer(p->c, tb, WARP_KEY, g_warp.layer)) return 0;
+    if (!chain_between_layer(p->c, tb, g_warp.f0, g_warp.layer)) return 0;
     if (p->game) game_draw_effects(p->game, g_warp.layer, ph);
     for (int q = 0; q < CHAIN_W * CHAIN_H; q++)
-        g_warp.layer[q] = (g_warp.layer[q] & 0xFFFFFFu) == WARP_KEY ? 0 : g_warp.layer[q] | 0xFF000000u;
+        g_warp.layer[q] = ((g_warp.layer[q] ^ g_warp.f0[q]) & 0xFFFFFFu) ? g_warp.layer[q] | 0xFF000000u : 0;   /* untouched: see the video */
     g_warp.gen = (unsigned)p->frame_no;
     g_warp.on = 1;
     g_scene_t = tb;

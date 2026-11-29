@@ -1,67 +1,155 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <link rel="icon" href="data:,">
-<title>Deadly Tide (1996) - web player</title>
+<title>Deadly Tide</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <style>
- body{background:#111;color:#ccc;font:14px system-ui,sans-serif;margin:0;padding:12px;text-align:center}
- h2{margin:4px 0 8px}
- #drop{border:2px dashed #666;padding:12px;margin:0 auto 8px;max-width:700px}
- #drop.over,body.over #drop{border-color:#6cf}
- label{margin:0 6px}
- #bar{display:none;max-width:700px;margin:0 auto 6px;font-size:13px}
- #recstat{color:#e33;font-weight:bold}
- #rec.on{background:#c22;color:#fff}
- body.playing #drop,body.playing #intro{display:none}
- body.playing #bar{display:block}
- #err{color:#f88;min-height:1.2em;margin:4px auto;max-width:700px}
- #stage{display:flex;justify-content:center}
- canvas{display:block;background:#000;image-rendering:pixelated;image-rendering:crisp-edges;outline:none;width:640px;height:400px}
- canvas:fullscreen{width:100%;height:100%;object-fit:contain}
- #help{font-size:12px;color:#999;margin:6px auto;max-width:700px}
- #log{font:12px monospace;color:#999;white-space:pre-wrap;max-width:700px;margin:0 auto;text-align:left;max-height:8em;overflow:auto}
+ /* the HUD's own palette and type: sonar teal on deep water */
+ :root{--abyss:#060d14;--hull:#0c1822;--plate:#122331;--line:#1f3a4d;--ink:#d6e6ee;--dim:#8aa3b3;--sonar:#62f0cf;--lock:#ffbf47;--alarm:#ff5a3d;
+   --display:"Chakra Petch",system-ui,sans-serif;--body:"IBM Plex Sans",system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,monospace;color-scheme:dark}
+ *{box-sizing:border-box}
+ html,body{height:100%}
+ body{margin:0;background:var(--abyss);color:var(--ink);font:14px/1.45 var(--body)}
+ .app{display:grid;grid-template-columns:320px minmax(0,1fr);min-height:100%}
+ aside{background:var(--hull);border-right:1px solid var(--line);padding:20px;display:flex;flex-direction:column;gap:18px}
+ body.playing aside{display:none}
+ body.playing .app{grid-template-columns:minmax(0,1fr)}
+ .brand{font:700 24px/1 var(--display);letter-spacing:.06em}
+ .brand small{display:block;margin-top:6px;font:500 11px var(--mono);color:var(--dim);letter-spacing:.12em}
+ .cap{font:500 11px var(--mono);color:var(--dim);letter-spacing:.1em;text-transform:uppercase}
+ .group{display:flex;flex-direction:column;gap:8px}
+ #drop{border:1px dashed #2c5468;border-radius:8px;padding:14px;text-align:center;color:var(--dim);font-size:13px;display:flex;flex-direction:column;gap:8px;align-items:center}
+ body.over #drop{border-color:var(--sonar);background:#0f2a30}
+ #drop b{color:var(--ink);font-weight:600}
+ .pick{font:600 13px var(--display);letter-spacing:.05em;color:var(--abyss);background:var(--sonar);border-radius:6px;padding:7px 14px;cursor:pointer}
+ .pick:focus-within{outline:2px solid var(--lock);outline-offset:2px}
+ #files{position:absolute;width:1px;height:1px;opacity:0}
+ .chips{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+ .chip{font:500 11px var(--mono);border:1px solid var(--line);border-radius:999px;padding:2px 9px;color:var(--dim);white-space:nowrap}
+ .chip.ok{color:var(--sonar);border-color:#235a4f}
+ .chip.fps{color:var(--lock);border-color:#5b4620}
+ .modes{display:grid;gap:8px}
+ .mode{all:unset;box-sizing:border-box;display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--plate);cursor:pointer}
+ .mode:hover{border-color:#2f5a72}
+ .mode:focus-visible{outline:2px solid var(--lock);outline-offset:2px}
+ .mode[aria-checked="true"]{border-color:var(--sonar);box-shadow:inset 3px 0 0 var(--sonar)}
+ .mode b{font:600 14px var(--display);letter-spacing:.03em}
+ .mode span{grid-column:1/-1;font-size:12.5px;color:var(--dim)}
+ .mode .need{grid-column:2;grid-row:1}
+ #levelpick{display:none;gap:8px;grid-template-columns:1fr 90px;margin-top:-2px}
+ body.mode0 #levelpick{display:grid}
+ select,input[type=checkbox]{accent-color:var(--sonar)}
+ select{font:500 13px var(--body);background:var(--plate);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px 8px;min-width:0}
+ .seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+ .seg button{all:unset;flex:1;text-align:center;font:500 13px var(--body);color:var(--dim);padding:6px 8px;cursor:pointer}
+ .seg button+button{border-left:1px solid var(--line)}
+ .seg button[aria-pressed="true"]{background:var(--plate);color:var(--ink);box-shadow:inset 0 -2px 0 var(--sonar)}
+ .seg button:focus-visible{outline:2px solid var(--lock);outline-offset:-2px}
+ .seg.off{opacity:.45;pointer-events:none}
+ .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+ #play{all:unset;box-sizing:border-box;text-align:center;font:700 16px var(--display);letter-spacing:.12em;color:var(--abyss);background:var(--sonar);border-radius:8px;padding:12px;cursor:pointer}
+ #play:disabled{opacity:.4;cursor:default}
+ #play:focus-visible{outline:2px solid var(--lock);outline-offset:2px}
+ #err{color:var(--alarm);font-size:13px}
+ #err:empty{display:none}
+ main{padding:20px;display:flex;flex-direction:column;gap:14px;min-width:0}
+ #bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+ #bar .sp{flex:1}
+ #status{font:500 12px var(--mono);color:var(--dim);letter-spacing:.08em;text-transform:uppercase}
+ .btn{all:unset;box-sizing:border-box;font:600 13px var(--display);letter-spacing:.05em;border:1px solid var(--line);background:var(--plate);color:var(--ink);border-radius:6px;padding:7px 13px;cursor:pointer}
+ .btn:focus-visible{outline:2px solid var(--lock);outline-offset:2px}
+ .btn[hidden]{display:none}
+ #rec{color:var(--alarm);border-color:#5a2a22}
+ #rec.on{background:var(--alarm);color:#fff;border-color:var(--alarm)}
+ #recstat{font:500 12px var(--mono);color:var(--alarm)}
+ #stage{position:relative;display:flex;justify-content:center}
+ canvas{display:block;background:#000;image-rendering:pixelated;image-rendering:crisp-edges;outline:none;width:640px;height:400px;border-radius:4px}
+ canvas:fullscreen{width:100%;height:100%;object-fit:contain;border-radius:0}
+ #idle{position:absolute;inset:0;display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;text-align:center;padding:20px;pointer-events:none;
+   background:radial-gradient(120% 90% at 50% 40%,#123247 0%,#081620 55%,#03080c 100%);border-radius:4px}
+ body.playing #idle{display:none}
+ #idle h1{margin:0;font:700 clamp(28px,5vw,56px)/1 var(--display);letter-spacing:.08em}
+ #idle p{margin:0;color:var(--dim);max-width:46ch}
+ #help{font-size:12.5px;color:var(--dim);text-align:center}
+ #help kbd{font:500 11px var(--mono);border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 5px;color:var(--ink)}
+ details{border-top:1px solid var(--line);padding-top:12px}
+ summary{cursor:pointer;font:600 12px var(--display);letter-spacing:.08em;color:var(--dim)}
+ summary:focus-visible{outline:2px solid var(--lock);outline-offset:2px}
+ .set{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-top:12px}
+ .field{display:flex;flex-direction:column;gap:6px;min-width:0}
+ .field small{color:var(--dim);font-size:12px}
+ .toggle{display:flex;gap:8px;align-items:center}
+ #log{font:12px/1.4 var(--mono);color:var(--dim);white-space:pre-wrap;max-height:12em;overflow:auto;margin:10px 0 0;text-align:left}
+ footer{font-size:12px;color:var(--dim)}
+ footer a{color:var(--sonar)}
+ @media (max-width:820px){
+   .app{grid-template-columns:1fr}
+   aside{border-right:0;border-bottom:1px solid var(--line)}
+   main,aside{padding:16px}
+ }
 </style></head><body>
-<h2>Deadly Tide (1996) - web player</h2>
-<p id="intro">Pick your own <code>.L96</code> files from the game CD (e.g. LOGOS.L96, LEVEL01.L96), plus <code>DT.EXE</code> for the original launcher menu. You can also drop a whole CD folder (cd1..cd4 subfolders are fine). Nothing is uploaded; files stay in your browser.</p>
-<div id="drop">
- <input id="files" type="file" multiple accept=".l96,.L96,.exe,.EXE,.s60,.S60,.m60,.M60"> or drop files / a folder here<br><br>
- <label>Start: <select id="mode">
-   <option value="3">Launcher (original menu; needs DT.EXE)</option>
-   <option value="0">Level from segment</option>
-   <option value="1">Full game (from LOGOS)</option>
-   <option value="2">Demo (attract)</option>
- </select></label>
- <label>Difficulty: <select id="difficulty">
-   <option value="0">Easy</option>
-   <option value="1" selected>Normal</option>
-   <option value="2">Hard</option>
- </select></label>
- <label>Filter: <select id="filter">
-   <option value="-1" selected>Launcher quality (default: smooth)</option>
-   <option value="2">Smooth (Catmull-Rom 2x)</option>
-   <option value="1">Linear</option>
-   <option value="0">Nearest (pixels)</option>
- </select></label>
- <label>HUD: <select id="hud">
-   <option value="1" selected>Classic HD</option>
-   <option value="2">Alt (instrument gauges)</option>
-   <option value="0">Original 1996 (pixel)</option>
- </select></label>
- <label id="srcbox" style="display:none" title="Motion packs carry only RIFE's motion and blend data; the engine rebuilds the in-betweens from your own video frames. F7 flips the source in the game.">Video source: <select id="smoothsrc">
-   <option value="2">Motion pack, GPU (prototype)</option>
-   <option value="1" selected>Motion pack, CPU (prototype)</option>
-   <option value="0">Pre-rendered (WebP)</option>
- </select> <small id="srcnote"></small></label>
- <label id="smoothbox" title="Draws frames between the game's 15 Hz ticks: camera, sprites, shots and effects move at display rate. With a motion pack (STEM.M60) the video plays at 60 fps too."><input type="checkbox" id="smooth" checked> Smooth motion (60 fps)</label><br><br>
- <label>File: <select id="file"></select></label>
- <label>Segment: <select id="seg"></select></label>
- <button id="play" disabled>Play</button>
+<div class="app">
+<aside>
+ <div class="brand">DEADLY TIDE<small>1996 · WEB PLAYER</small></div>
+ <section class="group" aria-labelledby="h-files">
+  <span class="cap" id="h-files">Game files</span>
+  <div id="drop">
+   <div id="filesum"><b>No files yet.</b> Pick the folder with your CD files, or drop it here.</div>
+   <label class="pick">Pick files<input id="files" type="file" multiple accept=".l96,.L96,.exe,.EXE,.s60,.S60,.m60,.M60"></label>
+   <div class="chips" id="filechips"></div>
+  </div>
+  <small style="color:var(--dim);font-size:12px">Your <code>.L96</code> files and <code>DT.EXE</code> from the four CDs. They stay on your computer; nothing is uploaded.</small>
+ </section>
+ <section class="group" aria-labelledby="h-start">
+  <span class="cap" id="h-start">Start</span>
+  <div class="modes" role="radiogroup" aria-labelledby="h-start">
+   <button class="mode" role="radio" data-mode="3"><b>Original launcher</b><i class="chip need">DT.EXE</i><span>Pilots, difficulty and options, as in 1996</span></button>
+   <button class="mode" role="radio" data-mode="1"><b>Full game</b><span>From the opening logos, no menu</span></button>
+   <button class="mode" role="radio" data-mode="0"><b>Level select</b><span>Jump to any file and segment</span></button>
+   <button class="mode" role="radio" data-mode="2"><b>Demo</b><span>Watch the attract mode</span></button>
+  </div>
+  <div id="levelpick"><select id="file" aria-label="File"></select><select id="seg" aria-label="Segment"></select></div>
+  <select id="mode" class="sr" aria-hidden="true" tabindex="-1">
+   <option value="3">Launcher</option><option value="0">Level from segment</option><option value="1">Full game</option><option value="2">Demo</option>
+  </select>
+ </section>
+ <section class="group" aria-labelledby="h-diff">
+  <span class="cap" id="h-diff">Difficulty</span>
+  <div class="seg" data-for="difficulty"></div>
+  <select id="difficulty" class="sr" aria-hidden="true" tabindex="-1"><option value="0">Easy</option><option value="1" selected>Normal</option><option value="2">Hard</option></select>
+ </section>
+ <button id="play" disabled>PLAY</button>
+ <div id="err" role="alert"></div>
+</aside>
+<main>
+ <div id="bar"><span id="status">Not started</span><span id="recstat"></span><span class="sp"></span>
+  <button class="btn" id="skip" title="Skip the cinematic (Enter)" hidden>Skip</button>
+  <button class="btn" id="rec" title="Record gameplay to a video file (F9)">&#9679; Record</button>
+  <button class="btn" id="fs" title="Fullscreen (F11 also works; hold Esc to leave)">Fullscreen</button>
+ </div>
+ <div id="stage"><canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
+  <div id="idle"><h1>DEADLY TIDE</h1><p id="idlemsg">Add your game files on the left, choose how to start, and press Play.</p></div>
+ </div>
+ <div id="help"><kbd>Mouse</kbd> aim and fire · <kbd>Space</kbd> ACT · <kbd>Enter</kbd> skip cinematic · <kbd>F6</kbd> HUD · <kbd>F7</kbd> video source · <kbd>F9</kbd> record · <kbd>Esc</kbd> original skip / hub · <kbd>F2</kbd> hub · <kbd>Q</kbd> quit · gamepads work too</div>
+ <details id="settings" open><summary>PICTURE AND SOUND</summary>
+  <div class="set">
+   <div class="field"><span class="cap">HUD</span><div class="seg" data-for="hud"></div>
+    <select id="hud" class="sr" aria-hidden="true" tabindex="-1"><option value="1" selected>Classic HD</option><option value="2">Alt</option><option value="0">1996</option></select></div>
+   <div class="field"><span class="cap">Scaling</span><div class="seg" data-for="filter"></div>
+    <select id="filter" class="sr" aria-hidden="true" tabindex="-1"><option value="-1" selected>Auto</option><option value="2">Smooth</option><option value="1">Linear</option><option value="0">Pixels</option></select>
+    <small>Auto follows the launcher's graphic quality.</small></div>
+   <div class="field"><span class="cap">Motion</span><label class="toggle" id="smoothbox" title="Draws frames between the game's 15 Hz ticks: camera, sprites, shots and effects move at display rate. With a motion pack (STEM.M60) the video plays at 60 fps too."><input type="checkbox" id="smooth" checked> 60 fps between ticks</label></div>
+   <div class="field" id="srcbox" style="display:none"><span class="cap">60 fps video</span><div class="seg" data-for="smoothsrc"></div>
+    <select id="smoothsrc" class="sr" aria-hidden="true" tabindex="-1"><option value="1" selected>CPU</option><option value="2">GPU</option><option value="0">Pre-rendered</option></select>
+    <small id="srcnote"></small></div>
+  </div>
+ </details>
+ <details><summary>DETAILS</summary><div id="log"></div></details>
+ <footer>Unofficial fan project · not affiliated with Microsoft or Rainbow Studios · <a href="https://github.com/awkto/deadly-tide-decomp" target="_blank" rel="noopener">source and downloads</a></footer>
+</main>
 </div>
-<div id="bar"><span id="status">Playing</span> &nbsp; <button id="skip" title="Skip the cinematic (Enter)" hidden>Skip &#9197;</button> <button id="rec" title="Record gameplay to a video file (F9)">&#9679; Record</button> <span id="recstat"></span> <button id="fs" title="Fullscreen (or press F11 in the browser)">Fullscreen</button> <small>(F11 also works; hold Esc to leave)</small></div>
-<div id="err"></div>
-<div id="stage"><canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas></div>
-<div id="help">Mouse: aim and fire &middot; Space: ACT &middot; Enter: skip cinematic &middot; F6: HUD look &middot; F7: video source &middot; Esc: original skip / hub &middot; F2: hub &middot; Q: quit &middot; gamepad supported</div>
-<div id="log"></div>
 <script>
 const $ = id => document.getElementById(id);
 const logEl = $('log'), canvas = $('canvas');
@@ -87,7 +175,7 @@ function setPlaying(on, label) {
   if (!on && rec) recStop();
   document.body.classList.toggle('playing', on);
   $('play').disabled = on || !runtimeReady;
-  if (label) $('status').textContent = label;
+  $('status').textContent = on ? (label || 'Playing') : 'Ready';
   fit();
   if (on) canvas.focus();
 }
@@ -102,7 +190,7 @@ function fit() {
   if (document.fullscreenElement) { canvas.style.width = canvas.style.height = ''; window.dispatchEvent(new Event('resize')); return; }   // CSS :fullscreen takes over
   const ar = aspect();
   const availW = $('stage').clientWidth - 4;
-  const availH = Math.max(160, window.innerHeight - canvas.getBoundingClientRect().top - 70);   // room for help line
+  const availH = Math.max(160, window.innerHeight - canvas.getBoundingClientRect().top - 60);   // room for the help line
   let w = Math.min(availW, availH * ar);
   w = Math.max(160, Math.floor(w));
   const cw = w + 'px', ch = Math.round(w / ar) + 'px';
@@ -182,6 +270,47 @@ if (prefs.hud !== undefined && $('hud').querySelector('option[value="' + prefs.h
 if (prefs.mode !== undefined && $('mode').querySelector('option[value="' + prefs.mode + '"]')) $('mode').value = prefs.mode;
 if (prefs.difficulty !== undefined && $('difficulty').querySelector('option[value="' + prefs.difficulty + '"]')) $('difficulty').value = prefs.difficulty;
 
+// ---- UI layer: segmented buttons and mode cards mirror the (hidden) selects the logic above uses ----
+function buildSeg(div) {
+  const sel = $(div.dataset.for);
+  div.innerHTML = '';
+  for (const o of sel.options) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = o.textContent; b.dataset.v = o.value;
+    b.onclick = () => { sel.value = o.value; sel.dispatchEvent(new Event('change')); syncUI(); };
+    div.appendChild(b);
+  }
+}
+function syncUI() {
+  document.querySelectorAll('.seg[data-for]').forEach(d => {
+    const sel = $(d.dataset.for);
+    d.classList.toggle('off', sel.disabled);
+    d.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === sel.value)));
+  });
+  document.querySelectorAll('.mode').forEach(b => { b.setAttribute('aria-checked', String(b.dataset.mode === $('mode').value)); b.tabIndex = b.dataset.mode === $('mode').value ? 0 : -1; });
+  document.body.classList.toggle('mode0', $('mode').value === '0');
+}
+document.querySelectorAll('.seg[data-for]').forEach(buildSeg);
+document.querySelectorAll('.mode').forEach(b => b.onclick = () => { $('mode').value = b.dataset.mode; $('mode').dispatchEvent(new Event('change')); syncUI(); });
+document.querySelector('.modes').addEventListener('keydown', e => {   // arrow keys move within the radio group
+  if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+  e.preventDefault();
+  const bs = [...document.querySelectorAll('.mode')], i = bs.findIndex(b => b.dataset.mode === $('mode').value);
+  const n = bs[(i + (e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? bs.length - 1 : 1)) % bs.length];
+  n.click(); n.focus();
+});
+function updateFiles() {
+  const levels = Object.keys(loaded).length;
+  const chips = [];
+  if (levels) chips.push('<span class="chip ok">' + levels + ' video files</span>');
+  chips.push(hasExe ? '<span class="chip ok">DT.EXE \u2713</span>' : '<span class="chip">no DT.EXE</span>');
+  if (motionStems.length) chips.push('<span class="chip fps">60 FPS VIDEO \u00b7 ' + motionStems.length + '</span>');
+  $('filechips').innerHTML = levels || hasExe ? chips.join('') : '';
+  $('filesum').innerHTML = levels || hasExe ? '<b>' + (levels + (hasExe ? 1 : 0)) + ' files ready</b>' + (loaded['LOGOS.L96'] ? '' : ' \u00b7 LOGOS.L96 missing')
+                                           : '<b>No files yet.</b> Pick the folder with your CD files, or drop it here.';
+  $('idlemsg').textContent = levels ? 'Ready. Choose how to start and press Play.' : 'Add your game files on the left, choose how to start, and press Play.';
+}
+
 // ---- file intake ----
 const wanted = name => name === 'DT.EXE' || name.endsWith('.L96') || name.endsWith('.M60') || name.endsWith('.S60');
 // Dedupe by upper-case name (cd1..cd4 copies of the same file); the first one wins.
@@ -240,7 +369,7 @@ async function loadPacks() {
     Module.l96Files[name] = remoteFile(name, 'packs/' + f.path, f.size);
     motionStems.push(name.slice(0, -4)); n++;
   }
-  if (n) { $('srcbox').style.display = ''; $('srcnote').textContent = 'motion data for ' + n + ' files'; log('motion packs from this site: ' + n + ' files (60 fps video)'); }
+  if (n) { $('srcbox').style.display = ''; $('srcnote').textContent = 'motion data for ' + n + ' files'; log('motion packs from this site: ' + n + ' files (60 fps video)'); updateFiles(); }
 }
 async function autoLoad() {
   loadPacks();
@@ -272,6 +401,8 @@ async function addFiles(list) {
     log('loaded ' + name + ' (' + (f.size >> 10) + ' KB)');
   }
   if (!list.length) showErr('No .L96 files or DT.EXE found in what you picked.');
+  updateFiles();
+  if (/_NEXT/.test($('file').value) && loaded['LEVEL01.L96']) $('file').value = 'LEVEL01.L96';   // a playable level, not a CD-change stub
   if (Object.keys(loaded).length) await refreshSegs();
 }
 async function refreshSegs() {
@@ -287,6 +418,7 @@ function syncMode() {
   const fromLevel = $('mode').value === '0';
   $('difficulty').disabled = $('mode').value === '3';   // the launcher has its own per-pilot difficulty
   $('file').disabled = $('seg').disabled = !fromLevel;
+  if (typeof syncUI === 'function') syncUI();
 }
 $('files').onchange = e => addFiles(e.target.files);
 $('file').onchange = refreshSegs;
@@ -294,10 +426,12 @@ $('mode').onchange = () => { syncMode(); savePrefs(); };
 $('difficulty').onchange = savePrefs;
 $('smooth').onchange = savePrefs;
 $('hud').onchange = savePrefs;
-Module.onHudChange = m => { $('hud').value = String(m); savePrefs(); };   // F6 in the game
-Module.onSmoothSrc = v => { $('smoothsrc').value = String(v); };          // F7 in the game
+Module.onHudChange = m => { $('hud').value = String(m); savePrefs(); syncUI(); };   // F6 in the game
+Module.onSmoothSrc = v => { $('smoothsrc').value = String(v); syncUI(); };          // F7 in the game
 const motionStems = [];
 syncMode();
+syncUI();
+updateFiles();
 const dropZone = document.body;
 dropZone.ondragover = e => { e.preventDefault(); dropZone.classList.add('over'); };
 dropZone.ondragleave = e => { if (!e.relatedTarget) dropZone.classList.remove('over'); };

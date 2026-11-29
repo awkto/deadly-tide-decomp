@@ -304,6 +304,89 @@ static void draw_hud(void)
     if (!SDL_RenderGeometry(g_ren, g_atex, g_sv, g_hnv, g_hix, g_hni)) fprintf(stderr, "hud: %s\n", SDL_GetError());
 }
 
+/* ---- GPU in-betweens (motion packs) ---- */
+static SDL_Texture *g_vtex[2], *g_ltex;
+static int          g_vtex_w, g_vtex_h, g_vtex_filter;
+static unsigned     g_vtex_gen = ~0u;
+static uint32_t    *g_vup, *g_vup_tmp;
+static SDL_Vertex  *g_mv;
+static int         *g_mi, g_mv_cap, g_mi_n;
+
+static SDL_Texture *stream_tex(SDL_Texture *t, SDL_PixelFormat fmt, int w, int h, SDL_ScaleMode sm)
+{
+    if (t) {
+        float tw, th;
+        if (SDL_GetTextureSize(t, &tw, &th) && (int)tw == w && (int)th == h) { SDL_SetTextureScaleMode(t, sm); return t; }
+        SDL_DestroyTexture(t);
+    }
+    t = SDL_CreateTexture(g_ren, fmt, SDL_TEXTUREACCESS_STREAMING, w, h);
+    if (t) SDL_SetTextureScaleMode(t, sm);
+    return t;
+}
+
+void plat_present_warp(const uint32_t *f0, const uint32_t *f1, unsigned gen, const float *mesh, int mw, int mh,
+                       const uint32_t *layer, const uint32_t *ovl, int w, int h)
+{
+    if (!g_ren) return;
+    int up = g_filter == PLAT_FILTER_SMOOTH, tw = up ? 2 * w : w, th = up ? 2 * h : h;
+    SDL_ScaleMode sm = g_filter == PLAT_FILTER_NEAREST ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR;
+    if (gen != g_vtex_gen || tw != g_vtex_w || th != g_vtex_h || g_filter != g_vtex_filter) {
+        for (int i = 0; i < 2; i++) {
+            g_vtex[i] = stream_tex(g_vtex[i], SDL_PIXELFORMAT_XRGB8888, tw, th, sm);
+            if (!g_vtex[i]) return;
+            SDL_SetTextureBlendMode(g_vtex[i], SDL_BLENDMODE_BLEND);
+        }
+        if (up && !g_vup) { g_vup = SDL_malloc((size_t)tw * th * 4); g_vup_tmp = SDL_malloc((size_t)tw * h * 4); }
+        for (int i = 0; i < 2; i++) {
+            const uint32_t *src = i ? f1 : f0;
+            if (up && g_vup && g_vup_tmp) { upscale2x_catmull(src, w, h, g_vup, g_vup_tmp); SDL_UpdateTexture(g_vtex[i], NULL, g_vup, tw * 4); }
+            else SDL_UpdateTexture(g_vtex[i], NULL, src, w * 4);
+        }
+        g_vtex_gen = gen; g_vtex_w = tw; g_vtex_h = th; g_vtex_filter = g_filter;
+    }
+    int nv = mw * mh;
+    if (nv > g_mv_cap) {
+        SDL_Vertex *v = SDL_realloc(g_mv, (size_t)nv * sizeof *v);
+        int *ix = SDL_realloc(g_mi, (size_t)(mw - 1) * (mh - 1) * 6 * sizeof *ix);
+        if (!v || !ix) return;
+        g_mv = v; g_mi = ix; g_mv_cap = nv; g_mi_n = 0;
+        for (int y = 0; y + 1 < mh; y++)
+            for (int x = 0; x + 1 < mw; x++) {
+                int a = y * mw + x;
+                g_mi[g_mi_n++] = a; g_mi[g_mi_n++] = a + 1; g_mi[g_mi_n++] = a + mw + 1;
+                g_mi[g_mi_n++] = a; g_mi[g_mi_n++] = a + mw + 1; g_mi[g_mi_n++] = a + mw;
+            }
+    }
+    if (!g_ltex || g_otex_w != w) { g_ltex = stream_tex(g_ltex, SDL_PIXELFORMAT_ARGB8888, w, h, sm); if (!g_ltex) return; SDL_SetTextureBlendMode(g_ltex, SDL_BLENDMODE_BLEND); }
+    SDL_SetTextureScaleMode(g_ltex, sm);
+    SDL_UpdateTexture(g_ltex, NULL, layer, w * 4);
+    if (!g_otex || g_otex_w != w || g_otex_h != h) {
+        if (g_otex) SDL_DestroyTexture(g_otex);
+        g_otex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+        if (!g_otex) return;
+        SDL_SetTextureScaleMode(g_otex, SDL_SCALEMODE_NEAREST);
+        SDL_SetTextureBlendMode(g_otex, SDL_BLENDMODE_BLEND);
+        g_otex_w = w; g_otex_h = h;
+    }
+    set_logical(w, h);
+    SDL_UpdateTexture(g_otex, NULL, ovl, w * 4);
+    SDL_RenderClear(g_ren);
+    for (int pass = 0; pass < 2; pass++) {       /* the next frame, then the tick's frame over it */
+        for (int i = 0; i < nv; i++) {
+            const float *m = mesh + 7 * i;
+            g_mv[i].position.x = m[0]; g_mv[i].position.y = m[1];
+            g_mv[i].tex_coord.x = pass ? m[2] : m[4]; g_mv[i].tex_coord.y = pass ? m[3] : m[5];
+            g_mv[i].color.r = g_mv[i].color.g = g_mv[i].color.b = 1.0f;
+            g_mv[i].color.a = pass ? m[6] : 1.0f;
+        }
+        SDL_RenderGeometry(g_ren, g_vtex[pass ? 0 : 1], g_mv, nv, g_mi, g_mi_n);
+    }
+    SDL_RenderTexture(g_ren, g_ltex, NULL, NULL);
+    SDL_RenderTexture(g_ren, g_otex, NULL, NULL);
+    draw_hud();
+    SDL_RenderPresent(g_ren);
+}
+
 void plat_present_layers(const uint32_t *scene, const uint32_t *ovl, int w, int h)
 {
     int sw = g_filter == PLAT_FILTER_SMOOTH ? w * 2 : w, sh = g_filter == PLAT_FILTER_SMOOTH ? h * 2 : h;

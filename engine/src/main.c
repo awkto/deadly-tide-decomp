@@ -50,7 +50,10 @@ static const char *g_toast;   /* a short notice drawn by the HUD (F6), until g_t
 static uint64_t g_toast_ms;
 static int g_skip_req;        /* the web page's Skip button (dt_skip) */
 static int g_can_skip;        /* a cinematic is on screen (chain_can_skip), for the page's Skip button */
-static int g_smooth_src = 1;  /* smooth video source: 0 pre-rendered (STEM.S60), 1 motion pack (STEM.M60, falls back to S60) */
+static int g_smooth_src = 1;  /* smooth video source: 0 pre-rendered (STEM.S60), 1 motion pack rebuilt on the CPU, 2 motion
+                               * pack warped on the GPU (STEM.M60; both fall back to S60) */
+/* GPU in-between for the next present_game (plat_present_warp) */
+static struct { const uint32_t *f0, *f1; unsigned gen; float mesh[7 * MOTION_MW * MOTION_MH]; uint32_t layer[CHAIN_W * CHAIN_H]; int on; } g_warp;
 static int g_smooth;          /* --smooth / dt_set_smooth: show smooth-pack in-betweens (smooth.h) */
 static int g_filter_cli = -1; /* --filter / dt_set_filter: -1 = from the pilot's GRAPHIC QUALITY, else PLAT_FILTER_* */
 
@@ -351,7 +354,10 @@ static void present_game(Player *p, int fresh, const uint32_t *scene)
     unsigned gen;
     const uint8_t *atlas = vg_atlas(&gen);
     plat_set_hud(vg.v, vg.nv, vg.ix, vg.ni, atlas, gen);
-    plat_present_layers(sc, ov, CHAIN_W, CHAIN_H);
+    if (g_warp.on) {
+        g_warp.on = 0;
+        plat_present_warp(g_warp.f0, g_warp.f1, g_warp.gen, g_warp.mesh, MOTION_MW, MOTION_MH, g_warp.layer, ov, CHAIN_W, CHAIN_H);
+    } else plat_present_layers(sc, ov, CHAIN_W, CHAIN_H);
     p->have_scene = 1;
     p->last_present_ms = plat_time_ms();
     g_presents++;
@@ -375,6 +381,23 @@ static const uint32_t *scene_at(Player *p, double tb, const uint32_t *bg, double
     return buf;
 }
 
+/* GPU motion in-between j (fraction tb, effects at ph): the sprite / combat layer on the CPU, the video as
+ * two warped meshes (plat_present_warp). */
+#define WARP_KEY 0x00FF00FEu   /* the layer's transparent pixels (a colour the game never draws in practice) */
+static int gpu_between(Player *p, double tb, int j, double ph)
+{
+    MotionVert *mv = (MotionVert *)(void *)g_warp.mesh;
+    if (!smooth_motion_mesh(p->sm_cur, j, mv, &g_warp.f0, &g_warp.f1)) return 0;
+    if (!chain_between_layer(p->c, tb, WARP_KEY, g_warp.layer)) return 0;
+    if (p->game) game_draw_effects(p->game, g_warp.layer, ph);
+    for (int q = 0; q < CHAIN_W * CHAIN_H; q++)
+        g_warp.layer[q] = (g_warp.layer[q] & 0xFFFFFFu) == WARP_KEY ? 0 : g_warp.layer[q] | 0xFF000000u;
+    g_warp.gen = (unsigned)p->frame_no;
+    g_warp.on = 1;
+    g_scene_t = tb;
+    return 1;
+}
+
 static void set_paused(Player *p, int on)
 {
     p->paused = on; p->help = 0; p->pause_tick = 0;
@@ -393,7 +416,7 @@ static int play_init(Player *p, const ChainOpts *co, int scale, long max_frames,
     g_hud_save = co->save;
     p->game = o.game = combat_new(1);
     p->c = chain_open(&o);
-    if (p->c && g_smooth && pace) chain_set_decode_ahead(p->c, g_smooth_src == 1);
+    if (p->c && g_smooth && pace) chain_set_decode_ahead(p->c, g_smooth_src >= 1);
     if (p->c && g_look_script && chain_set_look_script(p->c, g_look_script) != 0) {
         fprintf(stderr, "bad --look-script %s\n", g_look_script); chain_close(p->c); p->c = NULL;
     }
@@ -458,11 +481,11 @@ static int play_tick(Player *p)
 #endif
     }
     if ((pk & PLAT_KEY_F7) && g_smooth) {   /* flip the smooth video source: motion pack <-> pre-rendered */
-        g_smooth_src = !g_smooth_src;
-        chain_set_decode_ahead(c, g_smooth_src == 1);
-        g_toast = g_smooth_src ? "VIDEO  MOTION PACK" : "VIDEO  PRE-RENDERED";
+        g_smooth_src = (g_smooth_src + 1) % 3;
+        chain_set_decode_ahead(c, g_smooth_src >= 1);
+        g_toast = g_smooth_src == 2 ? "VIDEO  MOTION PACK (GPU)" : g_smooth_src ? "VIDEO  MOTION PACK (CPU)" : "VIDEO  PRE-RENDERED";
         g_toast_ms = plat_time_ms() + 1500;
-        fprintf(stderr, "smooth source: %s\n", g_smooth_src ? "motion" : "pre-rendered");
+        fprintf(stderr, "smooth source: %s\n", g_smooth_src == 2 ? "motion (gpu)" : g_smooth_src ? "motion" : "pre-rendered");
 #ifdef __EMSCRIPTEN__
         char js2[80];
         snprintf(js2, sizeof js2, "if (Module.onSmoothSrc) Module.onSmoothSrc(%d)", g_smooth_src);
@@ -531,7 +554,7 @@ static int play_tick(Player *p)
                 chain_video_tick(c, &vt);
                 p->sm_n = 0;
                 p->sm_cur = p->sm;
-                if (g_smooth_src == 1 && p->smm) {
+                if (g_smooth_src >= 1 && p->smm) {
                     p->sm_n = smooth_prepare(p->smm, vt.stem, vt.valid, vt.seg, vt.group, vt.vf, vt.next_same, vt.video, vt.next_video);
                     if (p->sm_n) p->sm_cur = p->smm;
                 }
@@ -559,7 +582,11 @@ static int play_tick(Player *p)
         int moving = p->sm_kind == CHAIN_BETWEEN_FREELOOK || p->sm_tracers;
         if (j > p->sm_j || (moving && ph > p->sm_ph && gate)) {
             double tb = p->sm_kind == CHAIN_BETWEEN_VIDEO ? (double)j / (p->sm_n + 1) : ph;
-            const uint32_t *sc = scene_at(p, tb, j > 0 ? smooth_frame(p->sm_cur, j) : NULL, ph);
+            const uint32_t *sc;
+            if (g_smooth_src == 2 && j > 0 && smooth_is_motion(p->sm_cur) && p->sm_kind == CHAIN_BETWEEN_VIDEO &&
+                !(p->game && game_fx_fullframe(p->game, ph)) && gpu_between(p, tb, j, ph))
+                sc = g_warp.layer;              /* present_game draws the warped video under it */
+            else sc = scene_at(p, tb, j > 0 ? smooth_frame(p->sm_cur, j) : NULL, ph);
             if (j > p->sm_j) p->sm_j = j;
             p->sm_ph = ph;
             if (sc) g_between++;

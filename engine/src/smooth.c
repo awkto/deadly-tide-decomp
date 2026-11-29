@@ -254,6 +254,32 @@ int smooth_prepare(Smooth *s, const char *stem, int valid, int seg, int group, i
     return s->n_ready;
 }
 
+int smooth_motion_mesh(const Smooth *s, int j, MotionVert *v, const uint32_t **f0, const uint32_t **f1)
+{
+    if (!s || !s->motion || j < 1 || j > s->n_ready) return 0;
+    const uint8_t *rec = s->rec[j - 1];
+    const int8_t *fl = (const int8_t *)rec;
+    const uint8_t *mk = rec + 4 * MOTION_GW * MOTION_GH;
+    for (int my = 0; my < MOTION_MH; my++) {
+        float y = my == 0 ? 0.0f : my == MOTION_MH - 1 ? (float)H : ((float)(my - 1) + 0.5f) * ((float)H / MOTION_GH);
+        int gy = my - 1 < 0 ? 0 : my - 1 > MOTION_GH - 1 ? MOTION_GH - 1 : my - 1;
+        for (int mx = 0; mx < MOTION_MW; mx++) {
+            float x = mx == 0 ? 0.0f : mx == MOTION_MW - 1 ? (float)W : ((float)(mx - 1) + 0.5f) * ((float)W / MOTION_GW);
+            int gx = mx - 1 < 0 ? 0 : mx - 1 > MOTION_GW - 1 ? MOTION_GW - 1 : mx - 1;
+            int i = gy * MOTION_GW + gx, n = MOTION_GW * MOTION_GH;
+            MotionVert *o = &v[my * MOTION_MW + mx];
+            o->x = x; o->y = y;
+            o->u0 = (x + (float)fl[i] * 0.25f) / W;         o->v0 = (y + (float)fl[n + i] * 0.25f) / H;
+            o->u1 = (x + (float)fl[2 * n + i] * 0.25f) / W; o->v1 = (y + (float)fl[3 * n + i] * 0.25f) / H;
+            o->a = (float)mk[i] / 255.0f;
+        }
+    }
+    *f0 = s->f0; *f1 = s->f1;
+    return 1;
+}
+
+int smooth_is_motion(const Smooth *s) { return s && s->motion; }
+
 const uint32_t *smooth_frame(Smooth *s, int j)
 {
     if (!s || j < 1 || j > s->n_ready) return NULL;

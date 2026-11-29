@@ -126,6 +126,8 @@ void game_draw_crosshair_at(const Game *g, uint32_t *ovl, int x, int y);
 const uint32_t *game_scene_base(const Game *g);
 int  game_effects_active(const Game *g);
 void game_draw_effects(const Game *g, uint32_t *dst, double t);
+/* The hit tint or the shake covers the whole picture at fraction t (game_draw_effects would apply it). */
+int  game_fx_fullframe(const Game *g, double t);
 
 /* Type-6 Player_Update (0x410740 case 6) pieces; the chain runs the camera and the pick between
  * them. poll: Input_Poll (crosshair + buttons). fire: Weapon_Fire, when no pick is pending. */

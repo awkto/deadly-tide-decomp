@@ -31,6 +31,12 @@ void plat_present_layers(const uint32_t *scene, const uint32_t *ovl, int w, int 
 void plat_set_hud(const void *verts, int nv, const int *ix, int ni, const uint8_t *atlas, unsigned atlas_gen);
 /* Output pixels per frame pixel of the picture on screen (1 before the first present). */
 float plat_hud_scale(void);
+/* GPU in-between (motion packs): the video background as two warped meshes of video frames f0 / f1
+ * (w x h XRGB, re-uploaded only when gen changes), mesh = mw x mh vertices of 7 floats (x, y, u0, v0, u1,
+ * v1, a; smooth.h MotionVert): f1 opaque, then f0 with alpha a. Then `layer` (ARGB, alpha 0 = see the
+ * video), the overlay and the HUD, as plat_present_layers. */
+void plat_present_warp(const uint32_t *f0, const uint32_t *f1, unsigned gen, const float *mesh, int mw, int mh,
+                       const uint32_t *layer, const uint32_t *ovl, int w, int h);
 /* An ARGB picture (w x h, straight alpha) drawn smoothly under the HUD geometry at frame rect (x, y, dw, dh)
  * on the next present; uploaded again only when gen changes. argb NULL: none. */
 void plat_set_hud_image(const uint32_t *argb, int w, int h, unsigned gen, float x, float y, float dw, float dh);

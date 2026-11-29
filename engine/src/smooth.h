@@ -53,6 +53,14 @@ Smooth *smooth_new(const char *data_dir);
 #define MOTION_GH 25
 #define MOTION_REC (5 * MOTION_GW * MOTION_GH)
 Smooth *smooth_new_motion(const char *data_dir);
+/* GPU rebuild of a motion in-between: a (MOTION_GW + 2) x (MOTION_GH + 2) vertex grid over the 320x200 frame
+ * (grid sample centres plus the frame edges). u0/v0 and u1/v1: where each vertex samples the tick's frame and
+ * the next one (normalised 0..1); a: the blend mask (weight of the tick's frame). Draw the next frame's
+ * mesh opaque, then the tick's frame's mesh with alpha a. f0 / f1: the two frames. 0 when not available. */
+#define MOTION_MW (MOTION_GW + 2)
+#define MOTION_MH (MOTION_GH + 2)
+typedef struct { float x, y, u0, v0, u1, v1, a; } MotionVert;
+int smooth_motion_mesh(const Smooth *s, int j, MotionVert *v, const uint32_t **f0, const uint32_t **f1);
 Smooth *smooth_new_kind(const char *data_dir, int motion);
 void    smooth_free(Smooth *s);
 
@@ -62,7 +70,8 @@ void    smooth_free(Smooth *s);
  * level, no entry, a hash mismatch, a cut, or the next tick leaves the segment). */
 int smooth_prepare(Smooth *s, const char *stem, int valid, int seg, int group, int vf, int next_same,
                    const uint32_t *video, const uint32_t *next_video);
-const uint32_t *smooth_frame(Smooth *s, int j);   /* j = 1..n: in-between j of n+1 steps */
+const uint32_t *smooth_frame(Smooth *s, int j);
+int smooth_is_motion(const Smooth *s);   /* j = 1..n: in-between j of n+1 steps */
 
 /* Counters: 0 ticks asked, 1 smoothed, 2 hash mismatches, 3 no entry / cut / last frame, 4 errors,
  * 5 in-betweens handed out (smooth_frame). */

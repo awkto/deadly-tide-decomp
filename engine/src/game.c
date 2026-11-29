@@ -1274,6 +1274,13 @@ static void fx_shift(uint32_t *dst, int dx, int dy);
  * them); the last stage stays until the tick drops it, except enemy shots, which run out to their end.
  * The tint fades toward the next tick's level; the shake offset eases back toward the centre (the next
  * offset is a future RNG draw). */
+int game_fx_fullframe(const Game *g, double t)
+{
+    if (!g->loaded || !g->nf_valid) return 0;
+    double a = g->fx_a + (fx_alpha(g->flash) - g->fx_a) * t;
+    return a > 0 || lround(g->fx_dx * (1 - t)) || lround(g->fx_dy * (1 - t));
+}
+
 void game_draw_effects(const Game *g, uint32_t *dst, double t)
 {
     if (!g->loaded || !g->nf_valid) return;

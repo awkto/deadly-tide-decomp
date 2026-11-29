@@ -83,6 +83,9 @@ int chain_between_kind(const Chain *c);
 int chain_draw_between(Chain *c, double t, const uint32_t *bg, uint32_t *out);
 /* How far the sprite of `actor` (free-look: anything, by the camera turn) has moved on screen at fraction t
  * of the way to the next tick, top-down frame pixels; for target brackets. 0 when it stays. */
+/* GPU in-betweens (video): the sprites at fraction t and what the combat layer drew, over `key` (a colour
+ * the caller treats as transparent); the background comes from elsewhere. 0 when not a video in-between. */
+int chain_between_layer(Chain *c, double t, uint32_t key, uint32_t *out);
 int chain_between_offset(const Chain *c, int actor, double t, float *dx, float *dy);
 
 const uint32_t *chain_frame(const Chain *c);   /* CHAIN_W x CHAIN_H XRGB8888, the full composite */

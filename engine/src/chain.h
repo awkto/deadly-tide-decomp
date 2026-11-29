@@ -67,8 +67,11 @@ typedef struct {
     int valid, seg, group, vf, next_same;
     const char *stem;
     const uint32_t *video;
+    const uint32_t *next_video;   /* the next frame, when decode-ahead is on and next_same (else NULL) */
 } ChainVideoTick;
 void chain_video_tick(const Chain *c, ChainVideoTick *t);
+/* Decode-ahead (motion packs): decode the next video frame at the end of each tick; the next tick reuses it. */
+void chain_set_decode_ahead(Chain *c, int on);
 
 /* Display-rate in-betweens of the last tick (purely cosmetic: game logic, hit tests and RNG stay on the
  * 15 Hz tick). kind: NONE, VIDEO (needs a background, e.g. a smooth.h in-between of the bare video), or

@@ -44,6 +44,16 @@ void smooth_set_decoder(SmoothDecodeFn fn);
 int  smooth_available(void);
 
 Smooth *smooth_new(const char *data_dir);
+/* Motion packs (STEM.M60, MOTION_MAGIC; otherwise the same layout): each in-between is a MOTION_REC-byte
+ * record, RIFE's flow and blend mask on a MOTION_GW x MOTION_GH grid (4 planes of int8 flow in 1/4 px:
+ * frame-0 x, y, frame-1 x, y; then 1 plane of uint8 mask, 255 = all frame 0). The engine rebuilds the
+ * picture from the tick's frame and the next one (smooth_prepare's next_video). No image data inside. */
+#define MOTION_MAGIC "DTM60\0\0\0"
+#define MOTION_GW 40
+#define MOTION_GH 25
+#define MOTION_REC (5 * MOTION_GW * MOTION_GH)
+Smooth *smooth_new_motion(const char *data_dir);
+Smooth *smooth_new_kind(const char *data_dir, int motion);
 void    smooth_free(Smooth *s);
 
 /* After a tick that showed a picture: prepare the in-betweens of the bare video that follow it (sprites
@@ -51,8 +61,8 @@ void    smooth_free(Smooth *s);
  * hash). Returns the number of in-betweens ready (0 = none: no pack for the
  * level, no entry, a hash mismatch, a cut, or the next tick leaves the segment). */
 int smooth_prepare(Smooth *s, const char *stem, int valid, int seg, int group, int vf, int next_same,
-                   const uint32_t *video);
-const uint32_t *smooth_frame(const Smooth *s, int j);   /* j = 1..n: in-between j of n+1 steps */
+                   const uint32_t *video, const uint32_t *next_video);
+const uint32_t *smooth_frame(Smooth *s, int j);   /* j = 1..n: in-between j of n+1 steps */
 
 /* Counters: 0 ticks asked, 1 smoothed, 2 hash mismatches, 3 no entry / cut / last frame, 4 errors,
  * 5 in-betweens handed out (smooth_frame). */

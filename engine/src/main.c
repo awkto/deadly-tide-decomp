@@ -50,6 +50,7 @@ static const char *g_toast;   /* a short notice drawn by the HUD (F6), until g_t
 static uint64_t g_toast_ms;
 static int g_skip_req;        /* the web page's Skip button (dt_skip) */
 static int g_can_skip;        /* a cinematic is on screen (chain_can_skip), for the page's Skip button */
+static int g_smooth_src = 1;  /* smooth video source: 0 pre-rendered (STEM.S60), 1 motion pack (STEM.M60, falls back to S60) */
 static int g_smooth;          /* --smooth / dt_set_smooth: show smooth-pack in-betweens (smooth.h) */
 static int g_filter_cli = -1; /* --filter / dt_set_filter: -1 = from the pilot's GRAPHIC QUALITY, else PLAT_FILTER_* */
 
@@ -222,8 +223,10 @@ typedef struct {
     unsigned pause_tick;
     int have_scene;            /* a scene layer has been shown (display-rate redraws may start) */
     Smooth *sm;                /* smooth pack reader (g_smooth), NULL when off */
+    Smooth *smm;               /* motion pack reader (STEM.M60) */
     int sm_n, sm_j;            /* in-betweens ready after the shown tick, the one on screen (0 = the tick) */
     int sm_kind;               /* chain_between_kind of the shown tick (NONE when nothing to draw) */
+    Smooth *sm_cur;            /* the reader that prepared the in-betweens on screen (sm or smm) */
     double sm_ph;              /* phase of the last moving redraw (0..1 of a tick) */
     int sm_tracers;            /* combat effects move until the next tick (game_draw_effects) */
     uint64_t sm_shown_ms;      /* wall time the shown tick reached the screen */
@@ -271,7 +274,7 @@ static void draw_pause(const Player *p)
     } else {
         static const char *const L[] = {
             "MOUSE / STICK  AIM", "LEFT CLICK / A  FIRE", "SPACE / B / X  ACT WEAPON",
-            "ENTER / Y  SKIP CINEMATIC", "F6  HUD LOOK", "ESC / START  ORIGINAL SKIP", "F2 / BACK  HUB", "F5  RESTART LEVEL", "PAUSE / F3  PAUSE",
+            "ENTER / Y  SKIP CINEMATIC", "F6  HUD LOOK", "F7  SMOOTH VIDEO SOURCE", "ESC / START  ORIGINAL SKIP", "F2 / BACK  HUB", "F5  RESTART LEVEL", "PAUSE / F3  PAUSE",
             "F4  MUTE", "F11 / ALT+ENTER  FULLSCREEN", "F12  SCREENSHOT", "Q  QUIT" };
         overlay_line(ov, 8, "CONTROLS", 0xFFFFFFFFu, 2);
         for (int i = 0; i < (int)(sizeof L / sizeof *L); i++) overlay_line(ov, 30 + i * 12, L[i], 0xFFE0E0E0u, 1);
@@ -390,6 +393,7 @@ static int play_init(Player *p, const ChainOpts *co, int scale, long max_frames,
     g_hud_save = co->save;
     p->game = o.game = combat_new(1);
     p->c = chain_open(&o);
+    if (p->c && g_smooth && pace) chain_set_decode_ahead(p->c, g_smooth_src == 1);
     if (p->c && g_look_script && chain_set_look_script(p->c, g_look_script) != 0) {
         fprintf(stderr, "bad --look-script %s\n", g_look_script); chain_close(p->c); p->c = NULL;
     }
@@ -402,7 +406,10 @@ static int play_init(Player *p, const ChainOpts *co, int scale, long max_frames,
     plat_text_input(0);
     plat_skip_requested(); plat_act_requested(); plat_any_input(); plat_take_keys();
     p->start_ms = plat_time_ms();
-    if (g_smooth && pace) p->sm = smooth_new(co->data_dir);   /* without a WebP decoder: free-look only */
+    if (g_smooth && pace) {
+        p->sm = smooth_new(co->data_dir);   /* without a WebP decoder: free-look only */
+        p->smm = smooth_new_motion(co->data_dir);
+    }
     p->sink.pace = pace;
     p->sink.frame_no = &p->frame_no;
     p->pace = pace;
@@ -448,6 +455,18 @@ static int play_tick(Player *p)
         char js[80];
         snprintf(js, sizeof js, "if (Module.onHudChange) Module.onHudChange(%d)", m);
         emscripten_run_script(js);
+#endif
+    }
+    if ((pk & PLAT_KEY_F7) && g_smooth) {   /* flip the smooth video source: motion pack <-> pre-rendered */
+        g_smooth_src = !g_smooth_src;
+        chain_set_decode_ahead(c, g_smooth_src == 1);
+        g_toast = g_smooth_src ? "VIDEO  MOTION PACK" : "VIDEO  PRE-RENDERED";
+        g_toast_ms = plat_time_ms() + 1500;
+        fprintf(stderr, "smooth source: %s\n", g_smooth_src ? "motion" : "pre-rendered");
+#ifdef __EMSCRIPTEN__
+        char js2[80];
+        snprintf(js2, sizeof js2, "if (Module.onSmoothSrc) Module.onSmoothSrc(%d)", g_smooth_src);
+        emscripten_run_script(js2);
 #endif
     }
     if (p->paused) {
@@ -510,7 +529,14 @@ static int play_tick(Player *p)
             if (p->sm_kind == CHAIN_BETWEEN_VIDEO) {
                 ChainVideoTick vt;
                 chain_video_tick(c, &vt);
-                p->sm_n = smooth_prepare(p->sm, vt.stem, vt.valid, vt.seg, vt.group, vt.vf, vt.next_same, vt.video);
+                p->sm_n = 0;
+                p->sm_cur = p->sm;
+                if (g_smooth_src == 1 && p->smm) {
+                    p->sm_n = smooth_prepare(p->smm, vt.stem, vt.valid, vt.seg, vt.group, vt.vf, vt.next_same, vt.video, vt.next_video);
+                    if (p->sm_n) p->sm_cur = p->smm;
+                }
+                if (!p->sm_n)
+                    p->sm_n = smooth_prepare(p->sm, vt.stem, vt.valid, vt.seg, vt.group, vt.vf, vt.next_same, vt.video, NULL);
                 if (!p->sm_n) p->sm_kind = CHAIN_BETWEEN_NONE;
             }
         }
@@ -533,7 +559,7 @@ static int play_tick(Player *p)
         int moving = p->sm_kind == CHAIN_BETWEEN_FREELOOK || p->sm_tracers;
         if (j > p->sm_j || (moving && ph > p->sm_ph && gate)) {
             double tb = p->sm_kind == CHAIN_BETWEEN_VIDEO ? (double)j / (p->sm_n + 1) : ph;
-            const uint32_t *sc = scene_at(p, tb, j > 0 ? smooth_frame(p->sm, j) : NULL, ph);
+            const uint32_t *sc = scene_at(p, tb, j > 0 ? smooth_frame(p->sm_cur, j) : NULL, ph);
             if (j > p->sm_j) p->sm_j = j;
             p->sm_ph = ph;
             if (sc) g_between++;
@@ -563,6 +589,7 @@ static int play_finish(Player *p)
                 "%u in-between scenes shown\n",
                 smooth_stat(0), smooth_stat(1), smooth_stat(2), smooth_stat(3), smooth_stat(4), g_between);
         smooth_free(p->sm); p->sm = NULL;
+        smooth_free(p->smm); p->smm = NULL;
     }
     chain_close(p->c);
     game_free(p->game);

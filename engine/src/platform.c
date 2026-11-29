@@ -412,6 +412,7 @@ int plat_quit_requested(void)
         if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_F4 && !ev.key.repeat) g_keys |= PLAT_KEY_F4;
         if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_F12 && !ev.key.repeat) g_keys |= PLAT_KEY_F12;
         if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_F6 && !ev.key.repeat) g_keys |= PLAT_KEY_F6;
+        if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_F7 && !ev.key.repeat) g_keys |= PLAT_KEY_F7;
         if (ev.type == SDL_EVENT_KEY_DOWN && (ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) && !ev.key.repeat &&
             !(ev.key.mod & SDL_KMOD_ALT))   /* Alt+Enter is fullscreen */
             g_keys |= PLAT_KEY_SKIP;

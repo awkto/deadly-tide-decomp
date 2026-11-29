@@ -82,6 +82,7 @@ int  plat_virtual_audio(int on);
 #define PLAT_KEY_F4 16u
 #define PLAT_KEY_F12 32u
 #define PLAT_KEY_F6 128u    /* cycle the HUD look */
+#define PLAT_KEY_F7 256u    /* flip the smooth video source */
 #define PLAT_KEY_SKIP 64u   /* Enter or pad Y: skip the cinematic (chain_skip_scene) */
 uint32_t plat_take_keys(void);
 /* Ctrl currently held (the hub's "restart the level" pick modifier). */

@@ -127,7 +127,7 @@ if(EMSCRIPTEN)
   set_target_properties(deadlytide PROPERTIES SUFFIX ".js")
   target_link_options(deadlytide PRIVATE
     -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=64MB -sMAXIMUM_MEMORY=2GB
-    "-sEXPORTED_FUNCTIONS=_main,_dt_start,_dt_segment_count,_dt_launcher,_dt_frames,_dt_presents,_dt_set_filter,_dt_set_smooth,_dt_smooth_stat,_dt_skip,_dt_can_skip,_dt_set_hud,_malloc,_free"
+    "-sEXPORTED_FUNCTIONS=_main,_dt_start,_dt_segment_count,_dt_launcher,_dt_frames,_dt_presents,_dt_set_filter,_dt_set_smooth,_dt_smooth_stat,_dt_skip,_dt_can_skip,_dt_set_hud,_dt_set_smooth_src,_malloc,_free"
     "-sEXPORTED_RUNTIME_METHODS=FS,HEAPU8,HEAPU32,ccall,cwrap,UTF8ToString,stringToUTF8,lengthBytesUTF8"
     -sFORCE_FILESYSTEM=1 -sENVIRONMENT=web -sASYNCIFY=1 -sASYNCIFY_STACK_SIZE=65536 -sSTACK_SIZE=1MB -O2)
   add_custom_command(TARGET deadlytide POST_BUILD

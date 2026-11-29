@@ -56,6 +56,8 @@ struct Chain {
     uint32_t ovl[CHAIN_W * CHAIN_H];     /* UI, alpha 255 where drawn */
     uint32_t video[CHAIN_W * CHAIN_H];   /* the decoded video frame alone (before sprites), for smooth.h */
     ChainVideoTick vt;                   /* what the last chain_step showed, for smooth.h */
+    int      decode_ahead, ahead_ok, ahead_seg, ahead_k, ahead_vf;   /* chain_set_decode_ahead */
+    uint32_t ahead[CHAIN_W * CHAIN_H];   /* the next video frame, decoded early */
     /* Display-rate in-betweens of the last tick (chain_draw_between). */
     uint32_t bare[CHAIN_W * CHAIN_H];    /* the tick's picture before the combat layer drew into it */
     int      bt_kind;                    /* CHAIN_BETWEEN_* */
@@ -157,6 +159,7 @@ static void close_level(Chain *c)
 
 static void drop_ring(Chain *c)
 {
+    c->ahead_ok = 0;
     c->bt_kind = CHAIN_BETWEEN_NONE;
     for (int i = 0; i < RING; i++) l96_group_free(&c->ring[i].g);
     c->head = c->n = 0;
@@ -790,6 +793,31 @@ int chain_draw_between(Chain *c, double t, const uint32_t *bg, uint32_t *out)
     return 1;
 }
 
+/* Decode one Cinepak frame (the decoder keeps its state across calls: frames must come in stream order)
+ * into a 320x200 picture, padded with black. */
+static int decode_frame(Chain *c, const uint8_t *d, size_t size, uint32_t *dst)
+{
+    int w = d[4] << 8 | d[5], h = d[6] << 8 | d[7];
+    if (!c->dec_ready || w != c->dec.width || h != c->dec.height) {
+        if (c->dec_ready) cinepak_free(&c->dec);
+        c->dec_ready = 0;
+        if (cinepak_init(&c->dec, w, h) != 0) return -1;
+        c->dec_ready = 1;
+    }
+    int rc = cinepak_decode(&c->dec, d, size);
+    if (rc != 0) fprintf(stderr, "cinepak: tick %ld decode error %d\n", c->ticks, rc);
+    if (w == CHAIN_W && h == CHAIN_H) memcpy(dst, c->dec.pixels, sizeof c->frame);
+    else {
+        memset(dst, 0, sizeof c->frame);
+        for (int y = 0; y < h && y < CHAIN_H; y++)
+            memcpy(dst + (size_t)y * CHAIN_W, c->dec.pixels + (size_t)y * (size_t)w,
+                   (size_t)(w < CHAIN_W ? w : CHAIN_W) * sizeof(uint32_t));
+    }
+    return 0;
+}
+
+void chain_set_decode_ahead(Chain *c, int on) { c->decode_ahead = on != 0; }   /* a frame already decoded ahead is still used */
+
 int chain_step(Chain *c, int *new_image, ChainAudioFn fn, void *ud)
 {
     *new_image = 0;
@@ -833,23 +861,10 @@ int chain_step(Chain *c, int *new_image, ChainAudioFn fn, void *ud)
     int drawn = 0;
 
     if (s->g.n_frames) {
-        const uint8_t *d = s->g.frame[c->vf].data;
-        int w = d[4] << 8 | d[5], h = d[6] << 8 | d[7];
-        if (!c->dec_ready || w != c->dec.width || h != c->dec.height) {
-            if (c->dec_ready) cinepak_free(&c->dec);
-            c->dec_ready = 0;
-            if (cinepak_init(&c->dec, w, h) != 0) return -1;
-            c->dec_ready = 1;
-        }
-        int rc = cinepak_decode(&c->dec, d, s->g.frame[c->vf].size);
-        if (rc != 0) fprintf(stderr, "cinepak: tick %ld decode error %d\n", c->ticks, rc);
-        if (w == CHAIN_W && h == CHAIN_H) memcpy(c->frame, c->dec.pixels, sizeof c->frame);
-        else {
-            memset(c->frame, 0, sizeof c->frame);
-            for (int y = 0; y < h && y < CHAIN_H; y++)
-                memcpy(c->frame + (size_t)y * CHAIN_W, c->dec.pixels + (size_t)y * (size_t)w,
-                       (size_t)(w < CHAIN_W ? w : CHAIN_W) * sizeof(uint32_t));
-        }
+        if (c->ahead_ok && c->ahead_seg == s->seg && c->ahead_k == s->k && c->ahead_vf == c->vf)
+            memcpy(c->frame, c->ahead, sizeof c->frame);      /* decoded one tick early (decode-ahead) */
+        else if (decode_frame(c, s->g.frame[c->vf].data, s->g.frame[c->vf].size, c->frame) != 0) return -1;
+        c->ahead_ok = 0;
         memcpy(c->video, c->frame, sizeof c->video);
         c->vt.valid = 1; c->vt.seg = s->seg; c->vt.group = s->k; c->vt.vf = c->vf;
         /* Sprites: types 2/6 draw their records into the panorama texture instead (not done yet). */
@@ -894,6 +909,16 @@ int chain_step(Chain *c, int *new_image, ChainAudioFn fn, void *ud)
         c->vt.next_same = c->vt.valid && c->n > 0 && c->ring[c->head].seg == seg && c->ring[c->head].k == k + 1;
     } else c->vt.next_same = c->vt.valid;
     if (drawn) between_next(c, seg, freelook, si->type);
+    if (c->decode_ahead && c->vt.next_same) {
+        /* motion packs rebuild the in-betweens from this frame and the next one: decode it now */
+        const Slot *ns = c->vf != 0 ? s : &c->ring[c->head];
+        if (ns->g.n_frames > c->vf || (c->vf == 0 && ns->g.n_frames > 0)) {
+            int nvf = c->vf;
+            if (decode_frame(c, ns->g.frame[nvf].data, ns->g.frame[nvf].size, c->ahead) == 0) {
+                c->ahead_ok = 1; c->ahead_seg = ns->seg; c->ahead_k = ns->k; c->ahead_vf = nvf;
+            }
+        }
+    }
     return 1;
 }
 
@@ -902,6 +927,7 @@ void chain_video_tick(const Chain *c, ChainVideoTick *t)
     *t = c->vt;
     t->stem = c->stem;
     t->video = c->video;
+    t->next_video = c->ahead_ok ? c->ahead : NULL;
 }
 
 const uint32_t *chain_frame(const Chain *c) { return c->frame; }

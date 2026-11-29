@@ -22,7 +22,7 @@
 <h2>Deadly Tide (1996) - web player</h2>
 <p id="intro">Pick your own <code>.L96</code> files from the game CD (e.g. LOGOS.L96, LEVEL01.L96), plus <code>DT.EXE</code> for the original launcher menu. You can also drop a whole CD folder (cd1..cd4 subfolders are fine). Nothing is uploaded; files stay in your browser.</p>
 <div id="drop">
- <input id="files" type="file" multiple accept=".l96,.L96,.exe,.EXE,.s60,.S60"> or drop files / a folder here<br><br>
+ <input id="files" type="file" multiple accept=".l96,.L96,.exe,.EXE,.s60,.S60,.m60,.M60"> or drop files / a folder here<br><br>
  <label>Start: <select id="mode">
    <option value="3">Launcher (original menu; needs DT.EXE)</option>
    <option value="0">Level from segment</option>
@@ -45,6 +45,10 @@
    <option value="2">Alt (instrument gauges)</option>
    <option value="0">Original 1996 (pixel)</option>
  </select></label>
+ <label id="srcbox" style="display:none" title="Motion packs carry only RIFE's motion and blend data; the engine rebuilds the in-betweens from your own video frames. F7 flips the source in the game.">Video source: <select id="smoothsrc">
+   <option value="1" selected>Motion pack (prototype)</option>
+   <option value="0">Pre-rendered (WebP)</option>
+ </select> <small id="srcnote"></small></label>
  <label id="smoothbox" style="display:none" title="Experimental: precomputed in-between frames (STEM.S60 smooth packs) play the 15 fps video at 60 fps"><input type="checkbox" id="smooth" checked> Smooth video (60 fps, experimental)</label><br><br>
  <label>File: <select id="file"></select></label>
  <label>Segment: <select id="seg"></select></label>
@@ -53,7 +57,7 @@
 <div id="bar"><span id="status">Playing</span> &nbsp; <button id="skip" title="Skip the cinematic (Enter)" hidden>Skip &#9197;</button> <button id="fs" title="Fullscreen (or press F11 in the browser)">Fullscreen</button> <small>(F11 also works; hold Esc to leave)</small></div>
 <div id="err"></div>
 <div id="stage"><canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas></div>
-<div id="help">Mouse: aim and fire &middot; Space: ACT &middot; Enter: skip cinematic &middot; F6: HUD look &middot; Esc: original skip / hub &middot; F2: hub &middot; Q: quit &middot; gamepad supported</div>
+<div id="help">Mouse: aim and fire &middot; Space: ACT &middot; Enter: skip cinematic &middot; F6: HUD look &middot; F7: video source &middot; Esc: original skip / hub &middot; F2: hub &middot; Q: quit &middot; gamepad supported</div>
 <div id="log"></div>
 <script>
 const $ = id => document.getElementById(id);
@@ -187,9 +191,10 @@ async function addFiles(list) {
       if (prefs.mode === undefined) $('mode').value = '3';
       syncMode(); log('loaded DT.EXE (' + (f.size >> 10) + ' KB)'); continue;
     }
-    if (name.endsWith('.S60')) {   // smooth pack (60 fps in-betweens), read lazily like the .L96 files
+    if (name.endsWith('.S60') || name.endsWith('.M60')) {   // smooth packs (60 fps in-betweens), read lazily like the .L96 files
       Module.l96Files[name] = f; $('smoothbox').style.display = '';
-      log('loaded smooth pack ' + name + ' (' + (f.size >> 10) + ' KB)'); continue;
+      if (name.endsWith('.M60')) { $('srcbox').style.display = ''; motionStems.push(name.slice(0, -4)); $('srcnote').textContent = 'motion data: ' + motionStems.join(', '); }
+      log('loaded ' + (name.endsWith('.M60') ? 'motion' : 'smooth') + ' pack ' + name + ' (' + (f.size >> 10) + ' KB)'); continue;
     }
     if (!name.endsWith('.L96')) { log('skipping ' + f.name); continue; }
     Module.l96Files[name] = f;   // read lazily via File.slice(); no copy
@@ -220,6 +225,8 @@ $('difficulty').onchange = savePrefs;
 $('smooth').onchange = savePrefs;
 $('hud').onchange = savePrefs;
 Module.onHudChange = m => { $('hud').value = String(m); savePrefs(); };   // F6 in the game
+Module.onSmoothSrc = v => { $('smoothsrc').value = String(v); };          // F7 in the game
+const motionStems = [];
 syncMode();
 const dropZone = document.body;
 dropZone.ondragover = e => { e.preventDefault(); dropZone.classList.add('over'); };
@@ -250,6 +257,7 @@ $('play').onclick = () => {   // user gesture: lets the browser start audio
   const fail = (what, rc) => { setPlaying(false); log(what + ' failed: ' + rc); };
   Module.ccall('dt_set_filter', null, ['number'], [+$('filter').value]);
   Module.ccall('dt_set_hud', null, ['number'], [+$('hud').value]);
+  Module.ccall('dt_set_smooth_src', null, ['number'], [+$('smoothsrc').value]);
   Module.ccall('dt_set_smooth', null, ['number'], [$('smoothbox').style.display === 'none' ? 0 : +$('smooth').checked]);
   if (mode === 3) {
     setPlaying(true, 'Launcher');
@@ -267,7 +275,7 @@ $('play').onclick = () => {   // user gesture: lets the browser start audio
 window.addEventListener('keydown', e => {
   if (!playing) return;
   if (Module.textInput) return;   // launcher text entry (ADD): letters, space, Backspace, Enter must reach SDL
-  if (e.key === 'F5' || e.key === 'F2' || e.key === 'F6' || e.key === ' ' || e.key === 'Spacebar') e.preventDefault();
+  if (e.key === 'F5' || e.key === 'F2' || e.key === 'F6' || e.key === 'F7' || e.key === ' ' || e.key === 'Spacebar') e.preventDefault();
 }, { capture: true });
 fit();
 </script>

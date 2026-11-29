@@ -128,10 +128,10 @@ EMSCRIPTEN_KEEPALIVE
 unsigned dt_smooth_stat(int i) { return i == 6 ? g_between : smooth_stat(i); }   /* 6: in-between scenes shown */
 
 EMSCRIPTEN_KEEPALIVE
-void dt_set_smooth_src(int src) { g_smooth_src = src >= 0 && src <= 2 ? src : 1; }
+void dt_set_smooth_src(int src) { g_smooth_src_req = (src >= 0 && src <= 2 ? src : 1) + 1; }   /* applied by play_tick (live) */
 
 EMSCRIPTEN_KEEPALIVE
-void dt_set_hud(int mode) { g_hud = mode >= GAME_HUD_PIXEL && mode <= GAME_HUD_ALT ? mode : -1; }
+void dt_set_hud(int mode) { g_hud = mode >= GAME_HUD_PIXEL && mode <= GAME_HUD_ALT ? mode : -1; if (g_hud >= 0) g_hud_req = g_hud + 1; }
 
 EMSCRIPTEN_KEEPALIVE
 void dt_skip(void) { g_skip_req = 1; }   /* the page's Skip button: as Enter */

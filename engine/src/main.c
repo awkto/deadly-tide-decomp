@@ -53,6 +53,7 @@ static const char *g_toast;   /* a short notice drawn by the HUD (F6), until g_t
 static uint64_t g_toast_ms;
 static int g_skip_req;        /* the web page's Skip button (dt_skip) */
 static int g_can_skip;        /* a cinematic is on screen (chain_can_skip), for the page's Skip button */
+static int g_smooth_src_req, g_hud_req;   /* web page settings changed (value + 1), applied by play_tick */
 static int g_smooth_src = 1;  /* smooth video source: 0 pre-rendered (STEM.S60), 1 motion pack rebuilt on the CPU, 2 motion
                                * pack warped on the GPU (STEM.M60; both fall back to S60) */
 /* GPU in-between for the next present_game (plat_present_warp) */
@@ -486,6 +487,15 @@ static int play_tick(Player *p)
         plat_record_toggle();
         const char *msg = plat_record_msg();
         if (msg) { g_toast = msg; g_toast_ms = plat_time_ms() + 1500; }
+    }
+    if (g_smooth_src_req) {   /* the web page's video source: applied live, like F7 */
+        g_smooth_src = g_smooth_src_req - 1; g_smooth_src_req = 0;
+        chain_set_decode_ahead(c, g_smooth && g_smooth_src >= 1);
+        fprintf(stderr, "smooth source: %s (page)\n", g_smooth_src == 2 ? "motion (gpu)" : g_smooth_src ? "motion" : "pre-rendered");
+    }
+    if (g_hud_req && p->game) {   /* the web page's HUD choice */
+        g_hud_on = g_hud_req - 1; g_hud_req = 0;
+        game_set_hud(p->game, g_hud_on);
     }
     if ((pk & PLAT_KEY_F7) && g_smooth) {   /* flip the smooth video source: motion pack <-> pre-rendered */
         g_smooth_src = (g_smooth_src + 1) % 3;

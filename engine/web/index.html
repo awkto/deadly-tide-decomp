@@ -74,6 +74,13 @@
  #idle p{margin:0;color:var(--dim);max-width:46ch}
  #help{font-size:12.5px;color:var(--dim);text-align:center}
  #help kbd{font:500 11px var(--mono);border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 5px;color:var(--ink)}
+ main{position:relative}
+ #settings{position:absolute;top:64px;right:20px;width:min(560px,calc(100% - 40px));z-index:5;background:rgba(12,24,34,.97);border:1px solid var(--line);border-radius:10px;padding:16px;box-shadow:0 12px 40px rgba(0,0,0,.5);display:flex;flex-direction:column;gap:12px}
+ #settings[hidden]{display:none}
+ .sethead{display:flex;justify-content:space-between;align-items:center}
+ .setfoot{color:var(--dim);font-size:12px}
+ #settings .set{margin-top:0}
+ #setbtn[aria-expanded="true"]{border-color:var(--sonar);color:var(--sonar)}
  details{border-top:1px solid var(--line);padding-top:12px}
  summary{cursor:pointer;font:600 12px var(--display);letter-spacing:.08em;color:var(--dim)}
  summary:focus-visible{outline:2px solid var(--lock);outline-offset:2px}
@@ -127,25 +134,27 @@
  <div id="bar"><span id="status">Not started</span><span id="recstat"></span><span class="sp"></span>
   <button class="btn" id="skip" title="Skip the cinematic (Enter)" hidden>Skip</button>
   <button class="btn" id="rec" title="Record gameplay to a video file (F9)">&#9679; Record</button>
+  <button class="btn" id="setbtn" aria-expanded="false" aria-controls="settings">&#9881; Settings</button>
   <button class="btn" id="fs" title="Fullscreen (F11 also works; hold Esc to leave)">Fullscreen</button>
  </div>
  <div id="stage"><canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
   <div id="idle"><h1>DEADLY TIDE</h1><p id="idlemsg">Add your game files on the left, choose how to start, and press Play.</p></div>
  </div>
  <div id="help"><kbd>Mouse</kbd> aim and fire · <kbd>Space</kbd> ACT · <kbd>Enter</kbd> skip cinematic · <kbd>F6</kbd> HUD · <kbd>F7</kbd> video source · <kbd>F9</kbd> record · <kbd>Esc</kbd> original skip / hub · <kbd>F2</kbd> hub · <kbd>Q</kbd> quit · gamepads work too</div>
- <details id="settings" open><summary>PICTURE AND SOUND</summary>
+ <section id="settings" hidden aria-label="Settings"><div class="sethead"><span class="cap">Picture, HUD and 60 fps</span><button class="btn" id="setclose" aria-label="Close settings">Close</button></div>
   <div class="set">
    <div class="field"><span class="cap">HUD</span><div class="seg" data-for="hud"></div>
     <select id="hud" class="sr" aria-hidden="true" tabindex="-1"><option value="1" selected>Classic HD</option><option value="2">Alt</option><option value="0">1996</option></select></div>
    <div class="field"><span class="cap">Scaling</span><div class="seg" data-for="filter"></div>
     <select id="filter" class="sr" aria-hidden="true" tabindex="-1"><option value="-1" selected>Auto</option><option value="2">Smooth</option><option value="1">Linear</option><option value="0">Pixels</option></select>
     <small>Auto follows the launcher's graphic quality.</small></div>
-   <div class="field"><span class="cap">Motion</span><label class="toggle" id="smoothbox" title="Draws frames between the game's 15 Hz ticks: camera, sprites, shots and effects move at display rate. With a motion pack (STEM.M60) the video plays at 60 fps too."><input type="checkbox" id="smooth" checked> 60 fps between ticks</label></div>
-   <div class="field" id="srcbox" style="display:none"><span class="cap">60 fps video</span><div class="seg" data-for="smoothsrc"></div>
-    <select id="smoothsrc" class="sr" aria-hidden="true" tabindex="-1"><option value="1" selected>CPU</option><option value="2">GPU</option><option value="0">Pre-rendered</option></select>
-    <small id="srcnote"></small></div>
+   <div class="field"><span class="cap">Smooth motion</span><label class="toggle" id="smoothbox" title="Draws frames between the game's 15 Hz ticks: camera, sprites, shots and effects move at display rate. With a motion pack (STEM.M60) the video plays at 60 fps too."><input type="checkbox" id="smooth" checked> 60 fps between ticks</label><small>Takes effect at the next start.</small></div>
+   <div class="field" id="srcbox"><span class="cap">60 fps video source</span><div class="seg" data-for="smoothsrc"></div>
+    <select id="smoothsrc" class="sr" aria-hidden="true" tabindex="-1"><option value="1" selected>Real-time CPU</option><option value="2">Real-time GPU</option><option value="0">Pre-rendered</option></select>
+    <small id="srcnote">Real-time needs motion packs (.M60); none found yet.</small></div>
   </div>
- </details>
+  <small class="setfoot">Changes apply right away, also during a game. In the game: F6 cycles the HUD, F7 the video source.</small>
+ </section>
  <details><summary>DETAILS</summary><div id="log"></div></details>
  <footer>Unofficial fan project · not affiliated with Microsoft or Rainbow Studios · <a href="https://github.com/awkto/deadly-tide-decomp" target="_blank" rel="noopener">source and downloads</a></footer>
 </main>
@@ -264,11 +273,26 @@ $('rec').onclick = () => { Module.toggleRecord(); canvas.focus(); };
 const PREF = 'dt_web_prefs';
 let prefs = {};
 try { prefs = JSON.parse(localStorage.getItem(PREF) || '{}'); } catch (e) {}
-function savePrefs() { try { localStorage.setItem(PREF, JSON.stringify({ mode: $('mode').value, difficulty: $('difficulty').value, smooth: $('smooth').checked, hud: $('hud').value })); } catch (e) {} }
+function savePrefs() { try { localStorage.setItem(PREF, JSON.stringify({ mode: $('mode').value, difficulty: $('difficulty').value, smooth: $('smooth').checked, hud: $('hud').value, filter: $('filter').value, src: $('smoothsrc').value })); } catch (e) {} }
 if (prefs.smooth === false) $('smooth').checked = false;
+if (prefs.filter !== undefined && $('filter').querySelector('option[value="' + prefs.filter + '"]')) $('filter').value = prefs.filter;
+if (prefs.src !== undefined && $('smoothsrc').querySelector('option[value="' + prefs.src + '"]')) $('smoothsrc').value = prefs.src;
 if (prefs.hud !== undefined && $('hud').querySelector('option[value="' + prefs.hud + '"]')) $('hud').value = prefs.hud;
 if (prefs.mode !== undefined && $('mode').querySelector('option[value="' + prefs.mode + '"]')) $('mode').value = prefs.mode;
 if (prefs.difficulty !== undefined && $('difficulty').querySelector('option[value="' + prefs.difficulty + '"]')) $('difficulty').value = prefs.difficulty;
+
+// ---- settings panel (bar button; works while playing) ----
+function showSettings(on) { $('settings').hidden = !on; $('setbtn').setAttribute('aria-expanded', String(on)); if (!on && playing) canvas.focus(); }
+$('setbtn').onclick = () => showSettings($('settings').hidden);
+$('setclose').onclick = () => showSettings(false);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('settings').hidden && document.activeElement !== canvas) { showSettings(false); e.stopPropagation(); } });
+function applyLive() {   // the engine reads these at start too (Play)
+  if (!runtimeReady) return;
+  Module.ccall('dt_set_filter', null, ['number'], [+$('filter').value]);
+  Module.ccall('dt_set_hud', null, ['number'], [+$('hud').value]);
+  Module.ccall('dt_set_smooth_src', null, ['number'], [+$('smoothsrc').value]);
+}
+['filter', 'hud', 'smoothsrc'].forEach(id => $(id).addEventListener('change', () => { applyLive(); savePrefs(); }));
 
 // ---- UI layer: segmented buttons and mode cards mirror the (hidden) selects the logic above uses ----
 function buildSeg(div) {
@@ -369,7 +393,7 @@ async function loadPacks() {
     Module.l96Files[name] = remoteFile(name, 'packs/' + f.path, f.size);
     motionStems.push(name.slice(0, -4)); n++;
   }
-  if (n) { $('srcbox').style.display = ''; $('srcnote').textContent = 'motion data for ' + n + ' files'; log('motion packs from this site: ' + n + ' files (60 fps video)'); updateFiles(); }
+  if (n) { updateSrcNote(); log('motion packs from this site: ' + n + ' files (60 fps video)'); updateFiles(); }
 }
 async function autoLoad() {
   loadPacks();
@@ -392,7 +416,9 @@ async function addFiles(list) {
     }
     if (name.endsWith('.S60') || name.endsWith('.M60')) {   // smooth packs (60 fps in-betweens), read lazily like the .L96 files
       Module.l96Files[name] = f;
-      if (name.endsWith('.M60')) { $('srcbox').style.display = ''; motionStems.push(name.slice(0, -4)); $('srcnote').textContent = 'motion data for ' + motionStems.length + ' files'; }
+      if (name.endsWith('.M60')) { motionStems.push(name.slice(0, -4)); }
+      else preStems.push(name.slice(0, -4));
+      updateSrcNote();
       log('loaded ' + (name.endsWith('.M60') ? 'motion' : 'smooth') + ' pack ' + name + ' (' + (f.size >> 10) + ' KB)'); continue;
     }
     if (!name.endsWith('.L96')) { log('skipping ' + f.name); continue; }
@@ -428,7 +454,13 @@ $('smooth').onchange = savePrefs;
 $('hud').onchange = savePrefs;
 Module.onHudChange = m => { $('hud').value = String(m); savePrefs(); syncUI(); };   // F6 in the game
 Module.onSmoothSrc = v => { $('smoothsrc').value = String(v); syncUI(); };          // F7 in the game
-const motionStems = [];
+const motionStems = [], preStems = [];
+function updateSrcNote() {
+  const m = new Set(motionStems).size, p = new Set(preStems).size;
+  $('srcnote').textContent = (m ? 'Real-time: motion data for ' + m + ' files. ' : 'Real-time needs motion packs (.M60); none found. ') +
+                             (p ? 'Pre-rendered: ' + p + ' files.' : 'Pre-rendered needs .S60 packs; none found.') +
+                             ' Files without data play at 15 fps.';
+}
 syncMode();
 syncUI();
 updateFiles();

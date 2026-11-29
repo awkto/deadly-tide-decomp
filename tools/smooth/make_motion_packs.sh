@@ -29,7 +29,7 @@ if [ ! -x "$ROOT/build/rife/rife-ncnn-vulkan" ]; then
   git -C "$src" checkout -q FETCH_HEAD
   git -C "$src" submodule update --init --recursive --depth 1
   git -C "$src" apply "$ROOT/tools/smooth/rife-flow-dump.patch"
-  cmake -S "$src/src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release >/dev/null
+  cmake -S "$src/src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 >/dev/null
   cmake --build "$src/build" -j "$JOBS"
   mkdir -p "$ROOT/build/rife"
   cp "$src/build/rife-ncnn-vulkan" "$ROOT/build/rife/"

@@ -57,7 +57,7 @@ jobs:
           git fetch -q --depth 1 origin "$RIFE_SHA" && git checkout -q FETCH_HEAD
           git submodule update --init --recursive --depth 1
           git apply ../tools/smooth/rife-flow-dump.patch
-          cmake -S src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
           cmake --build build -j
           mkdir -p ../rife && cp build/rife-ncnn-vulkan ../rife/ && cp -r models/rife-v4.6 ../rife/ && cp LICENSE ../rife/LICENSE-rife-ncnn-vulkan
       - name: Package
@@ -103,7 +103,7 @@ jobs:
           git fetch -q --depth 1 origin "$RIFE_SHA" && git checkout -q FETCH_HEAD
           git submodule update --init --recursive --depth 1
           git apply ../tools/smooth/rife-flow-dump.patch
-          cmake -A x64 -S src -B build
+          cmake -A x64 -S src -B build -DCMAKE_POLICY_VERSION_MINIMUM=3.5
           cmake --build build --config Release -j 4
           mkdir -p ../rife && cp build/Release/rife-ncnn-vulkan.exe ../rife/ && cp -r models/rife-v4.6 ../rife/ && cp LICENSE ../rife/LICENSE-rife-ncnn-vulkan
           cp /c/Windows/System32/vcomp140.dll ../rife/

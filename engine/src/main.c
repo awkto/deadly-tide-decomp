@@ -54,7 +54,7 @@ static int g_smooth_src = 1;  /* smooth video source: 0 pre-rendered (STEM.S60),
                                * pack warped on the GPU (STEM.M60; both fall back to S60) */
 /* GPU in-between for the next present_game (plat_present_warp) */
 static struct { const uint32_t *f0, *f1; unsigned gen; float mesh[7 * MOTION_MW * MOTION_MH]; uint32_t layer[CHAIN_W * CHAIN_H]; int on; } g_warp;
-static int g_smooth;          /* --smooth / dt_set_smooth: show smooth-pack in-betweens (smooth.h) */
+static int g_smooth = 1;      /* display-rate frames between ticks (--no-smooth / dt_set_smooth turn it off) */
 static int g_filter_cli = -1; /* --filter / dt_set_filter: -1 = from the pilot's GRAPHIC QUALITY, else PLAT_FILTER_* */
 
 static int difficulty_index(int reg) { return reg == 1 ? 0 : reg == 2 ? 2 : 1; }
@@ -277,10 +277,10 @@ static void draw_pause(const Player *p)
     } else {
         static const char *const L[] = {
             "MOUSE / STICK  AIM", "LEFT CLICK / A  FIRE", "SPACE / B / X  ACT WEAPON",
-            "ENTER / Y  SKIP CINEMATIC", "F6  HUD LOOK", "F7  SMOOTH VIDEO SOURCE", "ESC / START  ORIGINAL SKIP", "F2 / BACK  HUB", "F5  RESTART LEVEL", "PAUSE / F3  PAUSE",
+            "ENTER / Y  SKIP CINEMATIC", "F6  HUD LOOK", "F7  SMOOTH VIDEO SOURCE", "F9  RECORD GAMEPLAY", "ESC / START  ORIGINAL SKIP", "F2 / BACK  HUB", "F5  RESTART LEVEL", "PAUSE / F3  PAUSE",
             "F4  MUTE", "F11 / ALT+ENTER  FULLSCREEN", "F12  SCREENSHOT", "Q  QUIT" };
         overlay_line(ov, 8, "CONTROLS", 0xFFFFFFFFu, 2);
-        for (int i = 0; i < (int)(sizeof L / sizeof *L); i++) overlay_line(ov, 30 + i * 12, L[i], 0xFFE0E0E0u, 1);
+        for (int i = 0; i < (int)(sizeof L / sizeof *L); i++) overlay_line(ov, 28 + i * 10, L[i], 0xFFE0E0E0u, 1);
         overlay_line(ov, 184, "ANY KEY RESUMES", 0xFFC0C0C0u, 1);
     }
     plat_set_hud(NULL, 0, NULL, 0, NULL, 0);
@@ -340,7 +340,7 @@ static void present_game(Player *p, int fresh, const uint32_t *scene)
     hv.mode = g_hud_on;
     hv.hs = p->game && g_hud_on != GAME_HUD_PIXEL ? game_hud(p->game) : NULL;
     hv.aim_x = (float)hx; hv.aim_y = (float)hy;
-    hv.skip_hint = g_can_skip && !g_cx.demo;
+    hv.skip_hint = g_can_skip && !g_cx.demo && !plat_recording();
     static float br_off[2 * HUD_MAX_BRACKETS];
     if (fresh && !scene) g_scene_t = 0;
     if (hv.hs && hv.hs->n_br && g_scene_t > 0) {   /* brackets follow their enemy into the in-between */
@@ -479,6 +479,11 @@ static int play_tick(Player *p)
         emscripten_run_script(js);
 #endif
     }
+    if (pk & PLAT_KEY_F9) {   /* gameplay recorder */
+        plat_record_toggle();
+        const char *msg = plat_record_msg();
+        if (msg) { g_toast = msg; g_toast_ms = plat_time_ms() + 1500; }
+    }
     if ((pk & PLAT_KEY_F7) && g_smooth) {   /* flip the smooth video source: motion pack <-> pre-rendered */
         g_smooth_src = (g_smooth_src + 1) % 3;
         chain_set_decode_ahead(c, g_smooth_src >= 1);
@@ -592,6 +597,9 @@ static int play_tick(Player *p)
             present_game(p, 1, sc);
         } else if (gate) present_game(p, 0, NULL);
     }
+    /* look ahead: the next motion in-between is built in the slack after this present, not when it is due */
+    if (p->sm_kind == CHAIN_BETWEEN_VIDEO && g_smooth_src == 1 && smooth_is_motion(p->sm_cur) && p->sm_j < p->sm_n)
+        smooth_build(p->sm_cur, p->sm_j + 1);
     return p->rc != 0;
 }
 
@@ -941,9 +949,9 @@ static void usage(void)
         "  --count N          stop after N ticks (1/15 s each)\n"
         "  --hud H            HUD look: classic (sharp, the original layout; default), alt (instrument\n"
         "                     gauges), original (the 1996 pixel HUD; default headless)\n"
-        "  --smooth           draw frames between the 15 Hz ticks: the free-look camera turns and sprites\n"
-        "                     move at display rate; video uses a smooth pack (STEM.S60 next to the .L96\n"
-        "                     files, tools/smooth/) if the build can decode it (browser build only for now)\n"
+        "  --no-smooth        only draw the 15 Hz ticks. By default frames are drawn between them: the\n"
+        "                     free-look camera, sprites, shots and effects move at display rate, and video\n"
+        "                     too where a motion pack (STEM.M60 in the data folder or smooth/) is found\n"
         "  --dump-frames DIR  headless: write composited frames as PPM\n"
         "  --every N          with --dump-frames: write every Nth tick only\n"
         "  --headless         run the chain with no window, audio or output (prints the sequence)\n"
@@ -1011,6 +1019,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--count") && more) count = atol(argv[++i]);
         else if (!strcmp(a, "--dump-frames") && more) dump = argv[++i];
         else if (!strcmp(a, "--smooth")) g_smooth = 1;
+        else if (!strcmp(a, "--no-smooth")) g_smooth = 0;
         else if (!strcmp(a, "--hud") && more) {
             g_hud = hud_mode_from_name(argv[++i]);
             if (g_hud < 0) { usage(); return 2; }

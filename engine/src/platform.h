@@ -89,6 +89,7 @@ int  plat_virtual_audio(int on);
 #define PLAT_KEY_F12 32u
 #define PLAT_KEY_F6 128u    /* cycle the HUD look */
 #define PLAT_KEY_F7 256u    /* flip the smooth video source */
+#define PLAT_KEY_F9 512u    /* start / stop the gameplay recorder */
 #define PLAT_KEY_SKIP 64u   /* Enter or pad Y: skip the cinematic (chain_skip_scene) */
 uint32_t plat_take_keys(void);
 /* Ctrl currently held (the hub's "restart the level" pick modifier). */
@@ -127,6 +128,12 @@ int  plat_is_up(void);
 
 /* Per-user writable directory for the save file, ending in a path separator ("" if none). */
 const char *plat_user_dir(void);
+/* Gameplay recorder (F9). Native: the window's frames and the device's mix to plat_user_dir()/deadlytide-
+ * STAMP.mp4 through ffmpeg (1 started, 0 stopped, -1 could not start). Browser: the page records the canvas
+ * (Module.toggleRecord). plat_record_msg: a notice for the HUD toast after a toggle, NULL none. */
+int plat_record_toggle(void);
+const char *plat_record_msg(void);
+int plat_recording(void);   /* a recording is running (the HUD leaves out its hints) */
 
 /* ---- First-run helpers (native build) ---- */
 /* Folder of the executable, with a trailing separator ("" if unknown). */

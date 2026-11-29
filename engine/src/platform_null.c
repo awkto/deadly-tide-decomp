@@ -138,3 +138,7 @@ int plat_find_file(const char *dir, const char *name, char *out, size_t n)
 const char *plat_base_dir(void) { return ""; }
 void plat_message(const char *title, const char *text) { fprintf(stderr, "%s\n%s\n", title, text); }
 int plat_choose_folder(const char *start, char *out, size_t n) { (void)start; (void)out; (void)n; return 0; }
+
+int plat_record_toggle(void) { return -1; }
+const char *plat_record_msg(void) { return NULL; }
+int plat_recording(void) { return 0; }

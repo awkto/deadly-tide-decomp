@@ -19,3 +19,18 @@ Put `LEVEL01.S60` next to the `.L96` files. The browser build picks it up (pick 
 files, or list it in a server's `data/manifest.json`) and shows a "Smooth video" checkbox. Each entry
 carries the checksum of its source frame, so a frame the engine decoded differently is never smoothed.
 The native build does not decode WebP yet.
+
+## Motion packs (STEM.M60)
+
+What the engine uses by default now. Instead of finished pictures, a motion pack stores what RIFE v4.6 computes
+for each in-between: two flow fields and a blend mask (`out = warp(f0, flow0) * mask + warp(f1, flow1) * (1 - mask)`),
+averaged to a 40x25 grid, flow in 1/4 px. The engine rebuilds the in-between from the player's own frames.
+Records are delta coded and deflated (about 2 KB per in-between, 25 MB for LEVEL01). No image data inside.
+
+1. `video_dump` as above.
+2. Build rife-ncnn-vulkan with `rife-flow-dump.patch` and run it per segment with `FLOW_DUMP=1 -g -1 -j 2:1:2`
+   (CPU path; one proc thread). Each output gets a `.flow` dump; `compact.py OUTDIR` turns them into
+   5000-byte `.m60b` records. Expect about 1 s per frame per process on CPU.
+3. `build_motion_pack.py vd_LEVEL01 out_LEVEL01 LEVEL01.M60`.
+
+`repack_motion.py IN.M60 OUT.M60 [--raw]` converts between the packed and the raw record forms.

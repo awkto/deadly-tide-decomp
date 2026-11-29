@@ -11,6 +11,7 @@
 
 static SDL_Window      *g_win;
 static SDL_Renderer    *g_ren;
+static char             g_title[128];
 static SDL_Texture     *g_tex;
 static int              g_tex_w, g_tex_h;
 static int              g_lw, g_lh;         /* logical presentation size currently set */
@@ -68,6 +69,12 @@ static void SDLCALL sfx_fill(void *ud, SDL_AudioStream *s, int additional, int t
     }
 }
 
+#ifndef __EMSCRIPTEN__
+#include "record_sdl.c"
+#else
+static void rec_frame(void) {}
+#endif
+
 /* Open the first connected gamepad if none is open. */
 static void pad_open_first(void)
 {
@@ -120,6 +127,7 @@ int plat_init(int w, int h, int scale, int audio_rate, const char *title)
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return -1;
     }
+    SDL_snprintf(g_title, sizeof g_title, "%s", title ? title : "");
     if (!SDL_CreateWindowAndRenderer(title, w * scale, h * scale, SDL_WINDOW_RESIZABLE, &g_win, &g_ren)) {
         fprintf(stderr, "window: %s\n", SDL_GetError());
         return -1;
@@ -168,6 +176,9 @@ int plat_init(int w, int h, int scale, int audio_rate, const char *title)
 
 void plat_shutdown(void)
 {
+#ifndef __EMSCRIPTEN__
+    rec_stop();
+#endif
     if (g_sfx) SDL_DestroyAudioStream(g_sfx);
     g_sfx = NULL;
     for (int i = 0; i < N_VOICES; i++) { SDL_free(g_voice[i].buf); g_voice[i] = (Voice){ 0 }; }
@@ -221,6 +232,7 @@ void plat_present(const uint32_t *xrgb, int w, int h)
     SDL_UpdateTexture(g_tex, NULL, xrgb, w * (int)sizeof(uint32_t));
     SDL_RenderClear(g_ren);
     SDL_RenderTexture(g_ren, g_tex, NULL, NULL);
+    rec_frame();
     SDL_RenderPresent(g_ren);
 }
 
@@ -384,6 +396,7 @@ void plat_present_warp(const uint32_t *f0, const uint32_t *f1, unsigned gen, con
     SDL_RenderTexture(g_ren, g_ltex, NULL, NULL);
     SDL_RenderTexture(g_ren, g_otex, NULL, NULL);
     draw_hud();
+    rec_frame();
     SDL_RenderPresent(g_ren);
 }
 
@@ -428,6 +441,7 @@ void plat_present_layers(const uint32_t *scene, const uint32_t *ovl, int w, int 
     SDL_RenderTexture(g_ren, g_stex, NULL, NULL);
     SDL_RenderTexture(g_ren, g_otex, NULL, NULL);
     draw_hud();
+    rec_frame();
     SDL_RenderPresent(g_ren);
 }
 
@@ -496,6 +510,7 @@ int plat_quit_requested(void)
         if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_F12 && !ev.key.repeat) g_keys |= PLAT_KEY_F12;
         if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_F6 && !ev.key.repeat) g_keys |= PLAT_KEY_F6;
         if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_F7 && !ev.key.repeat) g_keys |= PLAT_KEY_F7;
+        if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_F9 && !ev.key.repeat) g_keys |= PLAT_KEY_F9;
         if (ev.type == SDL_EVENT_KEY_DOWN && (ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) && !ev.key.repeat &&
             !(ev.key.mod & SDL_KMOD_ALT))   /* Alt+Enter is fullscreen */
             g_keys |= PLAT_KEY_SKIP;
@@ -634,6 +649,16 @@ int  plat_virtual_audio(int on) { (void)on; return -1; }
 
 uint32_t plat_take_keys(void)
 {
+    /* TEST ONLY: DT_TEST_REC="A,B" presses F9 A and B seconds after the first call (recorder test). */
+    static int rec_test = -1;
+    static uint64_t rec_t0;
+    static double rec_at[2];
+    if (rec_test < 0) {
+        const char *e = SDL_getenv("DT_TEST_REC");
+        rec_test = e && SDL_sscanf(e, "%lf,%lf", &rec_at[0], &rec_at[1]) == 2 ? 0 : 2;
+        rec_t0 = SDL_GetTicks();
+    }
+    if (rec_test < 2 && (double)(SDL_GetTicks() - rec_t0) >= rec_at[rec_test] * 1000.0) { g_keys |= PLAT_KEY_F9; rec_test++; }
     uint32_t k = g_keys;
     g_keys = 0;
     return k;
@@ -784,4 +809,32 @@ int plat_choose_folder(const char *start, char *out, size_t n)
 }
 #else
 int plat_choose_folder(const char *start, char *out, size_t n) { (void)start; (void)out; (void)n; return 0; }
+#endif
+
+int plat_record_toggle(void)
+{
+#ifdef __EMSCRIPTEN__
+    emscripten_run_script("if (Module.toggleRecord) Module.toggleRecord()");
+    return 0;
+#else
+    if (g_rec.on) { rec_stop(); return 0; }
+    return rec_start(plat_user_dir());
+#endif
+}
+
+const char *plat_record_msg(void)
+{
+#ifdef __EMSCRIPTEN__
+    return NULL;
+#else
+    return g_rec.msg[0] ? g_rec.msg : NULL;
+#endif
+}
+
+#ifdef __EMSCRIPTEN__
+static int g_web_rec;
+EMSCRIPTEN_KEEPALIVE void dt_set_recording(int on) { g_web_rec = on != 0; }
+int plat_recording(void) { return g_web_rec; }
+#else
+int plat_recording(void) { return g_rec.on; }
 #endif

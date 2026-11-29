@@ -114,11 +114,20 @@ jobs:
         with:
           name: deadlytide-web
           path: dist/deadlytide-web.zip
-      - name: Stage GitHub Pages site (code only, never game data)
+      - name: Stage GitHub Pages site (code + the published motion packs, never game data)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p site
           cp build/wasm/index.html build/wasm/deadlytide.js build/wasm/deadlytide.wasm site/
           touch site/.nojekyll
+          # motion packs (RIFE motion + blend data only, no pictures) from the motion-packs-v1 release
+          if [ "$GITHUB_EVENT_NAME" = push ] && gh release view motion-packs-v1 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            mkdir -p site/packs
+            gh release download motion-packs-v1 -R "$GITHUB_REPOSITORY" -p '*.M60' -D site/packs
+            python3 -c "import os,json; d='site/packs'; json.dump([{'name':f,'path':f,'size':os.path.getsize(os.path.join(d,f))} for f in sorted(os.listdir(d)) if f.endswith('.M60')], open(d+'/manifest.json','w'))"
+            du -sh site/packs
+          fi
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

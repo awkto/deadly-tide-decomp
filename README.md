@@ -44,6 +44,7 @@ launcher screen (pilots, controls, difficulty, volume), drawn from your own `DT.
 Mouse aims and fires, Space fires the ACT secondary weapon, Enter skips a cinematic (pad Y; the web page
 also shows a Skip button), Esc keeps the original's per-scene skip (which can return to the hub), F2 = hub,
 F5 = restart level, F6 = HUD look (Classic HD, Alt, original pixel art; saved per pilot, `--hud`),
+F7 = smooth video source (motion pack on the CPU or the GPU), F9 = record gameplay (see below),
 Pause or F3 pauses (also automatic when the window loses focus; any key or click resumes), F1 = help overlay
 while paused, F4 = mute / unmute, F12 = screenshot (`dumpNNNN.bmp` in the user data folder, next to the save INI),
 F11 or Alt+Enter toggles borderless fullscreen (`--fullscreen` starts in it). A gamepad works too (hot-plug,
@@ -60,12 +61,31 @@ smoothly even though the 320x200 video runs at 15 fps. `--filter` picks how the 
 bilinear to the window size). Started from the launcher, GRAPHIC QUALITY I / II / III selects nearest /
 linear / smooth unless `--filter` is given. The browser build has the same choice on the setup panel.
 
+## 60 fps
+The game runs its logic at the original 15 Hz, but by default the engine draws frames in between:
+the free-look camera, enemies, your shots, enemy fire, explosions, hit flashes and screen shake move at the
+display's rate (`--no-smooth` turns this off). The video itself plays at 60 fps where a **motion pack**
+(`STEM.M60`) is found next to the `.L96` files or in a `smooth/` folder beside them. A motion pack holds no
+pictures: it carries the motion and blend data of the RIFE frame interpolator (an 8x8-pixel grid per
+in-between), and the engine rebuilds each in-between from your own video frames, on the CPU or as two warped
+meshes on the GPU (F7). Ready-made packs for all files are attached to the `motion-packs-v1` release
+(unzip `deadlytide-motion-packs.zip` into your game folder); the GitHub Pages build loads them by itself.
+`tools/smooth/` builds them from your own copy.
+
+## Recording gameplay
+F9 starts and stops a recording, for trailers and clips. The native build reads back every frame at the
+window's resolution (sharp HUD included) and pipes it to `ffmpeg` (which must be on `PATH`) at a constant
+60 fps with the game's final audio mix, and saves `deadlytide-YYYYMMDD-HHMMSS.mp4` in the user data folder
+(next to the screenshots); the window title shows `[REC]`. The browser build records the canvas and the
+game's audio with MediaRecorder (the Record button or F9) and downloads a `.webm`. The on-screen
+"ENTER SKIP" hint is left out while recording.
+
 Headless build without SDL (for testing): `cmake -S engine -B build/headless -DDT_HEADLESS=ON`, then e.g.
 `build/headless/deadlytide --data DIR --level LEVEL01 --headless --no-pace --bot` (prints the path taken
 and combat stats) or `--dump-frames OUT --every 15`.
 
 ## Build (browser)
-Playable build: https://tide.pro.dnsif.ca (bring your own CD files; nothing is uploaded).
+Playable build: https://awkto.github.io/deadly-tide-decomp/ (bring your own CD files; nothing is uploaded).
 With emsdk: `emcmake cmake -S engine -B build/wasm && cmake --build build/wasm`, serve `build/wasm/`
 over HTTP, open `index.html`, pick (or drag in a whole folder of) your `.L96` files and `DT.EXE`, choose a start
 mode (the original launcher screen, full game, a single level, or the demo) and difficulty, press Play.

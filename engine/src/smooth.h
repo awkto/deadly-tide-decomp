@@ -47,7 +47,9 @@ Smooth *smooth_new(const char *data_dir);
 /* Motion packs (STEM.M60, MOTION_MAGIC; otherwise the same layout): each in-between is a MOTION_REC-byte
  * record, RIFE's flow and blend mask on a MOTION_GW x MOTION_GH grid (4 planes of int8 flow in 1/4 px:
  * frame-0 x, y, frame-1 x, y; then 1 plane of uint8 mask, 255 = all frame 0). The engine rebuilds the
- * picture from the tick's frame and the next one (smooth_prepare's next_video). No image data inside. */
+ * picture from the tick's frame and the next one (smooth_prepare's next_video). No image data inside.
+ * A record of any other stored length is packed: raw deflate of the record with each plane delta coded
+ * (byte minus its left neighbour; the first column minus the byte above). */
 #define MOTION_MAGIC "DTM60\0\0\0"
 #define MOTION_GW 40
 #define MOTION_GH 25
@@ -71,6 +73,9 @@ void    smooth_free(Smooth *s);
 int smooth_prepare(Smooth *s, const char *stem, int valid, int seg, int group, int vf, int next_same,
                    const uint32_t *video, const uint32_t *next_video);
 const uint32_t *smooth_frame(Smooth *s, int j);
+/* Motion packs: rebuild in-between j now (smooth_frame does it when first asked). The player calls it right
+ * after a present for the next one, so the work is done in the slack before it is due. */
+void smooth_build(Smooth *s, int j);
 int smooth_is_motion(const Smooth *s);   /* j = 1..n: in-between j of n+1 steps */
 
 /* Counters: 0 ticks asked, 1 smoothed, 2 hash mismatches, 3 no entry / cut / last frame, 4 errors,

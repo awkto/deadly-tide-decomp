@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "l96.h"
+#include "../third_party/tinf/tinf.h"
 
 #define W 320
 #define H 200
@@ -33,6 +34,7 @@ struct Smooth {
     int n_ready;
     /* motion packs: records kept, each in-between rebuilt when first asked for (smooth_frame) */
     const uint8_t *rec[SMOOTH_MAX_SUB];
+    uint8_t recbuf[SMOOTH_MAX_SUB][MOTION_REC];   /* unpacked records */
     int built[SMOOTH_MAX_SUB];
     const uint32_t *f0, *f1;
     uint32_t *frames[SMOOTH_MAX_SUB];
@@ -138,29 +140,41 @@ static SegTab *seg_tab(Smooth *s, int seg)
 /* A motion record (smooth.h): RIFE's flow and blend mask on a 40x25 grid. Rebuild the in-between the way
  * RIFE v4 makes it: out = warp(f0, flow 0/1) * mask + warp(f1, flow 2/3) * (1 - mask), with the frames
  * zero-padded to 320x224 (RIFE pads to 32n), bilinear sampling clamped to that area, the grid scaled up
- * bilinearly (pixel centres), rounding as RIFE's (v + 0.5, truncated). */
-static void sample(const uint32_t *img, float sx, float sy, float rgb[3])
+ * bilinearly (pixel centres). Fixed point (1/256 px, two colour channels per multiply): this runs three
+ * times a tick, on the browser's main thread too; within a level or two of the float version. */
+#define FX_PH 224
+static inline uint32_t lerp_px(uint32_t a, uint32_t b, uint32_t w)   /* w = weight of b, 0..256 */
 {
-    const int PH = 224;
-    int x0 = (int)floorf(sx), y0 = (int)floorf(sy);
-    float ax = sx - (float)x0, ay = sy - (float)y0;
+    uint32_t rb = ((a & 0xff00ffu) * (256 - w) + (b & 0xff00ffu) * w + 0x800080u) >> 8 & 0xff00ffu;
+    uint32_t g  = ((a & 0x00ff00u) * (256 - w) + (b & 0x00ff00u) * w + 0x008000u) >> 8 & 0x00ff00u;
+    return rb | g;
+}
+
+static uint32_t sample_edge(const uint32_t *img, int sx, int sy)
+{
+    int x0 = sx >> 8, y0 = sy >> 8;          /* arithmetic shift: floor */
+    uint32_t ax = (uint32_t)sx & 255, ay = (uint32_t)sy & 255;
     int x1 = x0 + 1, y1 = y0 + 1;
     x0 = x0 < 0 ? 0 : x0 > W - 1 ? W - 1 : x0; x1 = x1 < 0 ? 0 : x1 > W - 1 ? W - 1 : x1;
-    y0 = y0 < 0 ? 0 : y0 > PH - 1 ? PH - 1 : y0; y1 = y1 < 0 ? 0 : y1 > PH - 1 ? PH - 1 : y1;
-    uint32_t p00 = y0 < H ? img[y0 * W + x0] : 0, p01 = y0 < H ? img[y0 * W + x1] : 0;
-    uint32_t p10 = y1 < H ? img[y1 * W + x0] : 0, p11 = y1 < H ? img[y1 * W + x1] : 0;
-    for (int c = 0; c < 3; c++) {
-        int sh = 16 - 8 * c;
-        float a = (float)(p00 >> sh & 255), b = (float)(p01 >> sh & 255), cc = (float)(p10 >> sh & 255), d = (float)(p11 >> sh & 255);
-        rgb[c] = a * (1 - ax) * (1 - ay) + b * ax * (1 - ay) + cc * (1 - ax) * ay + d * ax * ay;
-    }
+    y0 = y0 < 0 ? 0 : y0 > FX_PH - 1 ? FX_PH - 1 : y0; y1 = y1 < 0 ? 0 : y1 > FX_PH - 1 ? FX_PH - 1 : y1;
+    const uint32_t *r0 = y0 < H ? img + y0 * W : NULL, *r1 = y1 < H ? img + y1 * W : NULL;
+    uint32_t top = r0 ? lerp_px(r0[x0], r0[x1], ax) : 0, bot = r1 ? lerp_px(r1[x0], r1[x1], ax) : 0;
+    return lerp_px(top, bot, ay);
+}
+
+static inline uint32_t sample_fx(const uint32_t *img, int sx, int sy)
+{
+    int x0 = sx >> 8, y0 = sy >> 8;
+    if ((unsigned)x0 >= W - 1 || (unsigned)y0 >= H - 1) return sample_edge(img, sx, sy);
+    const uint32_t *r = img + y0 * W + x0;
+    uint32_t ax = (uint32_t)sx & 255;
+    return lerp_px(lerp_px(r[0], r[1], ax), lerp_px(r[W], r[W + 1], ax), (uint32_t)sy & 255);
 }
 
 static void motion_rebuild(const uint8_t *rec, const uint32_t *f0, const uint32_t *f1, uint32_t *out)
 {
-    static int   cx0[W], cx1[W];
-    static float cfx[W];
-    static int   init;
+    static int cx0[W], cx1[W], cfx[W];       /* grid columns either side of each pixel, weight of the right one 0..256 */
+    static int init;
     if (!init) {
         for (int x = 0; x < W; x++) {
             float gx = ((float)x + 0.5f) * ((float)MOTION_GW / W) - 0.5f;
@@ -168,7 +182,7 @@ static void motion_rebuild(const uint8_t *rec, const uint32_t *f0, const uint32_
             float f = gx - (float)g0;
             g0 = g0 < 0 ? 0 : g0 > MOTION_GW - 1 ? MOTION_GW - 1 : g0;
             cx0[x] = g0; cx1[x] = g0 + 1 > MOTION_GW - 1 ? MOTION_GW - 1 : g0 + 1;
-            cfx[x] = f < 0 ? 0 : f > 1 ? 1 : f;
+            cfx[x] = (int)((f < 0 ? 0 : f > 1 ? 1 : f) * 256.0f + 0.5f);
         }
         init = 1;
     }
@@ -180,34 +194,47 @@ static void motion_rebuild(const uint8_t *rec, const uint32_t *f0, const uint32_
         float fy = gy - (float)gy0;
         gy0 = gy0 < 0 ? 0 : gy0 > MOTION_GH - 1 ? MOTION_GH - 1 : gy0;
         int gy1 = gy0 + 1 > MOTION_GH - 1 ? MOTION_GH - 1 : gy0 + 1;
-        if (fy < 0) fy = 0;
-        if (fy > 1) fy = 1;
-        /* the five planes interpolated along y for this row, once per grid column */
-        float row[5][MOTION_GW];
+        int wy = (int)((fy < 0 ? 0 : fy > 1 ? 1 : fy) * 256.0f + 0.5f);
+        /* the five planes interpolated along y for this row, once per grid column, times 256: flow in
+         * 1/256 px x 64 (it is stored in 1/4 px), mask 0..255 x 256 */
+        int row[5][MOTION_GW];
         for (int c = 0; c < 5; c++)
             for (int gx = 0; gx < MOTION_GW; gx++) {
-                float a, b;
-                if (c < 4) { a = (float)((const int8_t *)fl[c])[gy0 * MOTION_GW + gx]; b = (float)((const int8_t *)fl[c])[gy1 * MOTION_GW + gx]; }
-                else { a = (float)mk[gy0 * MOTION_GW + gx]; b = (float)mk[gy1 * MOTION_GW + gx]; }
-                row[c][gx] = a * (1 - fy) + b * fy;
+                int a, b;
+                if (c < 4) { a = ((const int8_t *)fl[c])[gy0 * MOTION_GW + gx]; b = ((const int8_t *)fl[c])[gy1 * MOTION_GW + gx]; }
+                else { a = mk[gy0 * MOTION_GW + gx]; b = mk[gy1 * MOTION_GW + gx]; }
+                row[c][gx] = (a * (256 - wy) + b * wy) * (c < 4 ? 64 : 1);
             }
+        int py = y << 8;
+        uint32_t *o = out + y * W;
         for (int x = 0; x < W; x++) {
-            int g0 = cx0[x], g1 = cx1[x];
-            float fx = cfx[x], f[4];
-            for (int c = 0; c < 4; c++) f[c] = (row[c][g0] * (1 - fx) + row[c][g1] * fx) * 0.25f;
-            float m = (row[4][g0] * (1 - fx) + row[4][g1] * fx) * (1.0f / 255.0f);
-            float a[3], b[3];
-            sample(f0, (float)x + f[0], (float)y + f[1], a);
-            sample(f1, (float)x + f[2], (float)y + f[3], b);
-            uint32_t o = 0;
-            for (int c = 0; c < 3; c++) {
-                float v = a[c] * m + b[c] * (1 - m) + 0.5f;
-                int iv = v < 0 ? 0 : v > 255 ? 255 : (int)v;
-                o |= (uint32_t)iv << (16 - 8 * c);
-            }
-            out[y * W + x] = o;
+            int g0 = cx0[x], g1 = cx1[x], w = cfx[x], v = 256 - w, px = x << 8;
+            /* (.. + 32768) >> 16: round the two 256x weights away */
+            uint32_t a = sample_fx(f0, px + ((row[0][g0] * v + row[0][g1] * w + 32768) >> 16), py + ((row[1][g0] * v + row[1][g1] * w + 32768) >> 16));
+            uint32_t b = sample_fx(f1, px + ((row[2][g0] * v + row[2][g1] * w + 32768) >> 16), py + ((row[3][g0] * v + row[3][g1] * w + 32768) >> 16));
+            int m = (row[4][g0] * v + row[4][g1] * w + 32768) >> 16;   /* 0..255 */
+            m += m >> 7;                                                /* 0..256 */
+            o[x] = lerp_px(b, a, (uint32_t)m);
         }
     }
+}
+
+/* A stored motion record: MOTION_REC bytes as is, or (any other length) raw deflate of the record with
+ * each plane delta coded (every byte minus its left neighbour, the first column minus the one above). */
+static int motion_unpack(const uint8_t *src, uint32_t n, uint8_t *rec)
+{
+    if (n == MOTION_REC) { memcpy(rec, src, MOTION_REC); return 0; }
+    unsigned len = MOTION_REC;
+    if (tinf_uncompress(rec, &len, src, n) != TINF_OK || len != MOTION_REC) return -1;
+    for (int c = 0; c < 5; c++) {
+        uint8_t *a = rec + c * MOTION_GW * MOTION_GH;
+        for (int y = 0; y < MOTION_GH; y++) {
+            uint8_t *r = a + y * MOTION_GW;
+            if (y) r[0] = (uint8_t)(r[0] + r[-MOTION_GW]);
+            for (int x = 1; x < MOTION_GW; x++) r[x] = (uint8_t)(r[x] + r[x - 1]);
+        }
+    }
+    return 0;
 }
 
 int smooth_prepare(Smooth *s, const char *stem, int valid, int seg, int group, int vf, int next_same,
@@ -240,8 +267,8 @@ int smooth_prepare(Smooth *s, const char *stem, int valid, int seg, int group, i
         uint32_t n = rd32(b + p); p += 4;
         if (n > size - p) { g_stat[4]++; return 0; }
         if (s->motion) {
-            if (n != MOTION_REC) { g_stat[4]++; return 0; }
-            s->rec[j] = b + p; s->built[j] = 0;
+            if (motion_unpack(b + p, n, s->recbuf[j]) != 0) { g_stat[4]++; return 0; }
+            s->rec[j] = s->recbuf[j]; s->built[j] = 0;
             p += n;
             continue;
         } else if (g_dec(b + p, n, s->tmp) != 0) { g_stat[4]++; return 0; }
@@ -280,13 +307,17 @@ int smooth_motion_mesh(const Smooth *s, int j, MotionVert *v, const uint32_t **f
 
 int smooth_is_motion(const Smooth *s) { return s && s->motion; }
 
+void smooth_build(Smooth *s, int j)
+{
+    if (!s || !s->motion || j < 1 || j > s->n_ready || s->built[j - 1]) return;
+    motion_rebuild(s->rec[j - 1], s->f0, s->f1, s->frames[j - 1]);
+    s->built[j - 1] = 1;
+}
+
 const uint32_t *smooth_frame(Smooth *s, int j)
 {
     if (!s || j < 1 || j > s->n_ready) return NULL;
-    if (s->motion && !s->built[j - 1]) {
-        motion_rebuild(s->rec[j - 1], s->f0, s->f1, s->frames[j - 1]);
-        s->built[j - 1] = 1;
-    }
+    smooth_build(s, j);
     g_stat[5]++;
     return s->frames[j - 1];
 }

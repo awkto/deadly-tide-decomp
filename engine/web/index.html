@@ -10,6 +10,8 @@
  #drop.over,body.over #drop{border-color:#6cf}
  label{margin:0 6px}
  #bar{display:none;max-width:700px;margin:0 auto 6px;font-size:13px}
+ #recstat{color:#e33;font-weight:bold}
+ #rec.on{background:#c22;color:#fff}
  body.playing #drop,body.playing #intro{display:none}
  body.playing #bar{display:block}
  #err{color:#f88;min-height:1.2em;margin:4px auto;max-width:700px}
@@ -50,12 +52,12 @@
    <option value="1" selected>Motion pack, CPU (prototype)</option>
    <option value="0">Pre-rendered (WebP)</option>
  </select> <small id="srcnote"></small></label>
- <label id="smoothbox" style="display:none" title="Experimental: precomputed in-between frames (STEM.S60 smooth packs) play the 15 fps video at 60 fps"><input type="checkbox" id="smooth" checked> Smooth video (60 fps, experimental)</label><br><br>
+ <label id="smoothbox" title="Draws frames between the game's 15 Hz ticks: camera, sprites, shots and effects move at display rate. With a motion pack (STEM.M60) the video plays at 60 fps too."><input type="checkbox" id="smooth" checked> Smooth motion (60 fps)</label><br><br>
  <label>File: <select id="file"></select></label>
  <label>Segment: <select id="seg"></select></label>
  <button id="play" disabled>Play</button>
 </div>
-<div id="bar"><span id="status">Playing</span> &nbsp; <button id="skip" title="Skip the cinematic (Enter)" hidden>Skip &#9197;</button> <button id="fs" title="Fullscreen (or press F11 in the browser)">Fullscreen</button> <small>(F11 also works; hold Esc to leave)</small></div>
+<div id="bar"><span id="status">Playing</span> &nbsp; <button id="skip" title="Skip the cinematic (Enter)" hidden>Skip &#9197;</button> <button id="rec" title="Record gameplay to a video file (F9)">&#9679; Record</button> <span id="recstat"></span> <button id="fs" title="Fullscreen (or press F11 in the browser)">Fullscreen</button> <small>(F11 also works; hold Esc to leave)</small></div>
 <div id="err"></div>
 <div id="stage"><canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas></div>
 <div id="help">Mouse: aim and fire &middot; Space: ACT &middot; Enter: skip cinematic &middot; F6: HUD look &middot; F7: video source &middot; Esc: original skip / hub &middot; F2: hub &middot; Q: quit &middot; gamepad supported</div>
@@ -82,6 +84,7 @@ var Module = {
 // ---- play state: the setup panel collapses into a small bar while playing ----
 function setPlaying(on, label) {
   playing = on;
+  if (!on && rec) recStop();
   document.body.classList.toggle('playing', on);
   $('play').disabled = on || !runtimeReady;
   if (label) $('status').textContent = label;
@@ -120,6 +123,55 @@ $('fs').onclick = () => {
 $('skip').onclick = () => { if (window.Module && Module._dt_skip) Module._dt_skip(); canvas.focus(); };
 setInterval(() => { const b = $('skip'); const on = !!(window.Module && Module._dt_can_skip && document.body.classList.contains('playing') && Module._dt_can_skip()); if (b.hidden === on) b.hidden = !on; }, 250);
 
+// ---- gameplay recorder (F9 in the game, or the button): the canvas at its own resolution + the game's
+// audio (SDL's WebAudio node) through MediaRecorder, saved as a .webm (.mp4 where only that is supported).
+let rec = null;
+function recMime() {
+  for (const m of ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4;codecs=avc1,mp4a', 'video/mp4'])
+    if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m;
+  return '';
+}
+function recStart() {
+  const mime = recMime();
+  if (!mime || !canvas.captureStream) { log('recording is not supported by this browser'); return; }
+  const stream = canvas.captureStream(60);
+  const S = Module.SDL3, node = S && S.audio_playback && S.audio_playback.scriptProcessorNode;
+  let dest = null;
+  if (S && S.audioContext && node) {
+    dest = S.audioContext.createMediaStreamDestination();
+    node.connect(dest);
+    dest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
+  } else log('recording without sound (no game audio yet)');
+  const chunks = [], t0 = Date.now();
+  const mr = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 16e6, audioBitsPerSecond: 192e3 });
+  mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+  mr.onstop = () => {
+    try { if (dest) node.disconnect(dest); } catch (e) {}
+    stream.getTracks().forEach(t => t.stop());
+    const blob = new Blob(chunks, { type: mime.split(';')[0] });
+    const d = new Date(), p = n => String(n).padStart(2, '0');
+    const name = 'deadlytide-' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()) +
+                 (mime.startsWith('video/mp4') ? '.mp4' : '.webm');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    log('recording saved: ' + name + ' (' + (blob.size >> 20) + ' MB, ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
+  };
+  mr.start(1000);
+  rec = { mr, t0, timer: setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); $('recstat').textContent = '\u25CF REC ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }, 500) };
+  $('rec').classList.add('on'); $('rec').innerHTML = '&#9632; Stop';
+  if (Module._dt_set_recording) Module._dt_set_recording(1);
+  log('recording (' + mime + '); F9 or Stop saves it');
+}
+function recStop() {
+  if (!rec) return;
+  clearInterval(rec.timer); rec.mr.stop(); rec = null;
+  $('recstat').textContent = ''; $('rec').classList.remove('on'); $('rec').innerHTML = '&#9679; Record';
+  if (Module._dt_set_recording) Module._dt_set_recording(0);
+}
+Module.toggleRecord = () => { if (rec) recStop(); else recStart(); };
+$('rec').onclick = () => { Module.toggleRecord(); canvas.focus(); };
+
 // ---- remembered start settings ----
 const PREF = 'dt_web_prefs';
 let prefs = {};
@@ -131,7 +183,7 @@ if (prefs.mode !== undefined && $('mode').querySelector('option[value="' + prefs
 if (prefs.difficulty !== undefined && $('difficulty').querySelector('option[value="' + prefs.difficulty + '"]')) $('difficulty').value = prefs.difficulty;
 
 // ---- file intake ----
-const wanted = name => name === 'DT.EXE' || name.endsWith('.L96');
+const wanted = name => name === 'DT.EXE' || name.endsWith('.L96') || name.endsWith('.M60') || name.endsWith('.S60');
 // Dedupe by upper-case name (cd1..cd4 copies of the same file); the first one wins.
 function dedupe(files) {
   const seen = {}, out = [];
@@ -174,7 +226,24 @@ function remoteFile(name, url, size) {
     return r.arrayBuffer();
   } }; } };
 }
+// Motion packs published with this page (packs/manifest.json, same format; the GitHub Pages build copies
+// them from the repo's motion-packs release). Only motion data, no pictures: the engine rebuilds the 60 fps
+// in-betweens from the player's own video frames. Read lazily (Range requests) like the files above.
+async function loadPacks() {
+  let list;
+  try { const r = await fetch('packs/manifest.json', { cache: 'no-cache' }); if (!r.ok) return; list = await r.json(); }
+  catch (e) { return; }
+  let n = 0;
+  for (const f of list) {
+    const name = f.name.toUpperCase();
+    if (!name.endsWith('.M60') || Module.l96Files[name]) continue;   // a pack the player picked wins
+    Module.l96Files[name] = remoteFile(name, 'packs/' + f.path, f.size);
+    motionStems.push(name.slice(0, -4)); n++;
+  }
+  if (n) { $('srcbox').style.display = ''; $('srcnote').textContent = 'motion data for ' + n + ' files'; log('motion packs from this site: ' + n + ' files (60 fps video)'); }
+}
 async function autoLoad() {
+  loadPacks();
   let list;
   try { const r = await fetch('data/manifest.json', { cache: 'no-cache' }); if (!r.ok) return; list = await r.json(); }
   catch (e) { return; }   // no bundled data: the normal pick-your-files flow
@@ -193,8 +262,8 @@ async function addFiles(list) {
       syncMode(); log('loaded DT.EXE (' + (f.size >> 10) + ' KB)'); continue;
     }
     if (name.endsWith('.S60') || name.endsWith('.M60')) {   // smooth packs (60 fps in-betweens), read lazily like the .L96 files
-      Module.l96Files[name] = f; $('smoothbox').style.display = '';
-      if (name.endsWith('.M60')) { $('srcbox').style.display = ''; motionStems.push(name.slice(0, -4)); $('srcnote').textContent = 'motion data: ' + motionStems.join(', '); }
+      Module.l96Files[name] = f;
+      if (name.endsWith('.M60')) { $('srcbox').style.display = ''; motionStems.push(name.slice(0, -4)); $('srcnote').textContent = 'motion data for ' + motionStems.length + ' files'; }
       log('loaded ' + (name.endsWith('.M60') ? 'motion' : 'smooth') + ' pack ' + name + ' (' + (f.size >> 10) + ' KB)'); continue;
     }
     if (!name.endsWith('.L96')) { log('skipping ' + f.name); continue; }
@@ -259,7 +328,7 @@ $('play').onclick = () => {   // user gesture: lets the browser start audio
   Module.ccall('dt_set_filter', null, ['number'], [+$('filter').value]);
   Module.ccall('dt_set_hud', null, ['number'], [+$('hud').value]);
   Module.ccall('dt_set_smooth_src', null, ['number'], [+$('smoothsrc').value]);
-  Module.ccall('dt_set_smooth', null, ['number'], [$('smoothbox').style.display === 'none' ? 0 : +$('smooth').checked]);
+  Module.ccall('dt_set_smooth', null, ['number'], [+$('smooth').checked]);
   if (mode === 3) {
     setPlaying(true, 'Launcher');
     Module.ccall('dt_launcher', 'number', [], [], { async: true }).then(rc => { if (rc < 0) fail('dt_launcher', rc); });
@@ -276,7 +345,7 @@ $('play').onclick = () => {   // user gesture: lets the browser start audio
 window.addEventListener('keydown', e => {
   if (!playing) return;
   if (Module.textInput) return;   // launcher text entry (ADD): letters, space, Backspace, Enter must reach SDL
-  if (e.key === 'F5' || e.key === 'F2' || e.key === 'F6' || e.key === 'F7' || e.key === ' ' || e.key === 'Spacebar') e.preventDefault();
+  if (e.key === 'F5' || e.key === 'F2' || e.key === 'F6' || e.key === 'F7' || e.key === 'F9' || e.key === ' ' || e.key === 'Spacebar') e.preventDefault();
 }, { capture: true });
 fit();
 </script>
